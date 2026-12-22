@@ -10,6 +10,10 @@ on:
 jobs:
   build-ipa:
     runs-on: macos-latest
+    # 只保留一个待跑的出包任务，避免多个排队任务互相抢稀缺的 Mac 机器。
+    concurrency:
+      group: noteapp-ios-ipa
+      cancel-in-progress: false
     steps:
       - name: 拉取代码
         uses: actions/checkout@v4
