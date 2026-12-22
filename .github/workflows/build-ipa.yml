@@ -23,13 +23,32 @@ jobs:
       - name: 拉取依赖
         run: flutter pub get
 
-      - name: 编译未签名 iOS 包
-        # --no-codesign：不做苹果签名，产物交给巨魔绕过签名校验安装。
+      - name: 编译归档（不签名）
+        # --no-codesign 模式下 Flutter 会跳过直接出 IPA，只生成归档；
+        # 后面一步再手动把归档里的 .app 拼成未签名 IPA。
         run: flutter build ipa --release --no-codesign
 
-      - name: 定位 IPA
+      - name: 拼未签名 IPA
         run: |
-          ls -lh build/ios/ipa/
+          set -euo pipefail
+          ARCHIVE="build/ios/archive/Runner.xcarchive"
+          APP_PATH=$(find "$ARCHIVE/Products/Applications" -name "*.app" | head -1)
+          if [ -z "$APP_PATH" ]; then
+            echo "没在归档里找到 .app 应用包"
+            exit 1
+          fi
+          echo "应用包：$APP_PATH"
+          rm -rf build/ios/ipa
+          mkdir -p build/ios/ipa/Payload
+          cp -R "$APP_PATH" build/ios/ipa/Payload/
+          APP_NAME=$(basename "$APP_PATH")
+          # 清掉可能残留的签名描述文件，交给巨魔绕过签名校验安装
+          rm -rf "build/ios/ipa/Payload/$APP_NAME/_CodeSignature"
+          rm -f "build/ios/ipa/Payload/$APP_NAME/embedded.mobileprovision"
+          cd build/ios/ipa
+          zip -r -y "noteapp-ios.ipa" Payload
+          ls -lh
+          ls -lh *.ipa
 
       - name: 上传 IPA 到构件
         uses: actions/upload-artifact@v4
