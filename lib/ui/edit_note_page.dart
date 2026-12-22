@@ -1,0 +1,434 @@
+import 'package:flutter/material.dart';
+import 'package:uuid/uuid.dart';
+
+import '../core/location_resolver.dart';
+import '../core/prefs.dart';
+import '../db/note_database.dart';
+import '../models/block.dart';
+import '../models/note.dart';
+
+/// 新建 / 编辑笔记。
+class EditNotePage extends StatefulWidget {
+  final Note? note;
+  const EditNotePage({super.key, this.note});
+
+  @override
+  State<EditNotePage> createState() => _EditNotePageState();
+}
+
+class _EditNotePageState extends State<EditNotePage> {
+  late TextEditingController _titleCtrl;
+  late TextEditingController _locationCtrl;
+  late DateTime _eventTime;
+  late String _type;
+  late List<Block> _blocks;
+  late Set<String> _people;
+  late List<String> _typeOptions;
+  bool _locationTouched = false;
+  final TextEditingController _tempPerson = TextEditingController();
+  List<String> _locationPool = [];
+  final Map<Block, TextEditingController> _ctrls = {};
+
+  bool get _editing => widget.note != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final n = widget.note;
+    _titleCtrl = TextEditingController(text: n?.title ?? '');
+    _locationCtrl = TextEditingController(text: n?.location ?? '');
+    _eventTime = DateTime.fromMillisecondsSinceEpoch(
+        n?.eventTime ?? DateTime.now().millisecondsSinceEpoch);
+    _type = n?.type ?? '巡检';
+    _blocks = n?.blocks.map((b) => b.copy()).toList() ?? [Block(type: 'text', text: '')];
+    if (_blocks.isEmpty) _blocks = [Block(type: 'text', text: '')];
+    _people = Set<String>.from(n?.people ?? []);
+    _typeOptions = ['巡检', '报修'];
+    for (final b in _blocks) {
+      if (!b.isImage) _ctrls[b] = TextEditingController(text: b.text);
+    }
+    _loadOptions();
+  }
+
+  Future<void> _loadOptions() async {
+    final types = await Prefs.types();
+    final people = await Prefs.people();
+    _locationPool = await Prefs.locations();
+    if (!mounted) return;
+    setState(() {
+      _typeOptions = types;
+      if (!_typeOptions.contains(_type)) _typeOptions.add(_type);
+    });
+    // 人员名单用于渲染复选框，暂存到内存供下方读取
+    _peoplePool = people;
+  }
+
+  List<String> _peoplePool = [];
+
+  /// 拼标题：日期 + 位置 + 正文首句事件。对齐安卓本地规则。
+  void _refreshTitle() {
+    final date = '${_eventTime.year}.${_two(_eventTime.month)}.${_two(_eventTime.day)}';
+    final loc = _locationCtrl.text.trim();
+    final event = _extractEvent();
+    final prefix = date + (loc.isEmpty ? '' : ' $loc');
+    final newTitle = prefix + (event.isEmpty ? '' : ' $event');
+    if (_titleCtrl.text != newTitle) {
+      _titleCtrl.text = newTitle;
+    }
+  }
+
+  String _extractEvent() {
+    for (final b in _blocks) {
+      if (b.type != 'text') continue;
+      var t = b.text.replaceAll('[图片]', '').trim();
+      if (t.isEmpty) continue;
+      // 去掉开头房号编码段
+      t = t.replaceFirst(RegExp(r'^\s*[0-9A-Za-z]+(?:[-—][0-9A-Za-z]+)*\s*'), '');
+      t = t.replaceAll(RegExp(r'^[，。、：:；;\s]+'), '').trim();
+      t = t.replaceAll(RegExp(r'[。，、；;！!？?]+$'), '').trim();
+      if (t.isEmpty) continue;
+      final parts = t.split(RegExp(r'[，。、；;！!？?\n]+'));
+      var event = parts.first.trim();
+      if (event.length <= 3 && parts.length > 1) event = '$event，${parts[1].trim()}';
+      if (event.length > 16) event = event.substring(0, 16);
+      return event.replaceAll(RegExp(r'[，。、；;\s]+$'), '').trim();
+    }
+    return '';
+  }
+
+  String _two(int v) => v.toString().padLeft(2, '0');
+
+  Future<void> _pickDate() async {
+    final d = await showDatePicker(
+      context: context,
+      initialDate: _eventTime,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
+    );
+    if (d == null) return;
+    setState(() {
+      _eventTime = DateTime(d.year, d.month, d.day, _eventTime.hour, _eventTime.minute);
+    });
+    _refreshTitle();
+  }
+
+  Future<void> _pickTime() async {
+    final t = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(_eventTime),
+    );
+    if (t == null) return;
+    setState(() {
+      _eventTime = DateTime(_eventTime.year, _eventTime.month, _eventTime.day,
+          t.hour, t.minute);
+    });
+    _refreshTitle();
+  }
+
+  String _mergedBody() {
+    final sb = StringBuffer();
+    for (final b in _blocks) {
+      if (b.type != 'text') continue;
+      final t = b.text.replaceAll('[图片]', '').trim();
+      if (t.isEmpty) continue;
+      if (sb.length > 0) sb.write('\n');
+      sb.write(t);
+    }
+    return sb.toString();
+  }
+
+  void _autoFillLocation() {
+    if (_locationTouched && _locationCtrl.text.trim().isNotEmpty) return;
+    final loc = LocationResolver.resolve(_mergedBody(), _locationPool);
+    if (loc.isNotEmpty) {
+      _locationCtrl.text = loc;
+      _refreshTitle();
+    }
+  }
+
+  Future<void> _save() async {
+    final title = _titleCtrl.text.trim();
+    if (title.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('请先填写标题')));
+      return;
+    }
+    final location = _locationCtrl.text.trim();
+    final body = _mergedBody();
+
+    if (_editing) {
+      final note = widget.note!;
+      note.title = title;
+      note.location = location;
+      note.type = _type;
+      note.oldDayPath = note.dayPath();
+      note.eventTime = _eventTime.millisecondsSinceEpoch;
+      note.body = body;
+      note.blocks = _blocks;
+      note.people = _people.toList();
+      note.syncPhotoLists();
+      note.lastError = '';
+      note.updatedAt = DateTime.now().millisecondsSinceEpoch;
+      await NoteDatabase.instance.update(note);
+      if (mounted) Navigator.pop(context);
+      return;
+    }
+
+    final note = Note();
+    note.remoteId = const Uuid().v4();
+    note.title = title;
+    note.location = location;
+    note.type = _type;
+    note.eventTime = _eventTime.millisecondsSinceEpoch;
+    note.body = body;
+    note.blocks = _blocks;
+    note.people = _people.toList();
+    note.syncPhotoLists();
+    note.createdAt = DateTime.now().millisecondsSinceEpoch;
+    note.updatedAt = note.createdAt;
+    await NoteDatabase.instance.insert(note);
+    if (mounted) Navigator.pop(context);
+  }
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    _locationCtrl.dispose();
+    _tempPerson.dispose();
+    for (final c in _ctrls.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(_editing ? '编辑笔记' : '新建笔记'),
+        actions: [
+          TextButton(onPressed: _save, child: const Text('保存', style: TextStyle(color: Colors.white))),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 120),
+        children: [
+          _field(
+            label: '标题',
+            child: TextField(
+              controller: _titleCtrl,
+              decoration: const InputDecoration(hintText: '日期 + 位置 + 事件，可手改'),
+              onChanged: (_) {},
+            ),
+          ),
+          _field(
+            label: '位置',
+            child: TextField(
+              controller: _locationCtrl,
+              onChanged: (v) {
+                _locationTouched = true;
+                _refreshTitle();
+              },
+              decoration: const InputDecoration(hintText: '例如：1-2-1801'),
+            ),
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: _field(
+                  label: '类型',
+                  child: DropdownButtonFormField<String>(
+                    value: _typeOptions.contains(_type) ? _type : null,
+                    items: _typeOptions
+                        .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                        .toList(),
+                    onChanged: (v) => setState(() => _type = v ?? _type),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _field(
+                  label: '日期时间',
+                  child: Row(
+                    children: [
+                      TextButton(
+                        onPressed: _pickDate,
+                        child: Text('${_two(_eventTime.month)}.${_two(_eventTime.day)}'),
+                      ),
+                      TextButton(
+                        onPressed: _pickTime,
+                        child: Text('${_two(_eventTime.hour)}:${_two(_eventTime.minute)}'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          _field(label: '人员', child: _buildPeople()),
+          _field(label: '正文和附图', child: _buildBlocks()),
+        ],
+      ),
+    );
+  }
+
+  Widget _field({required String label, required Widget child}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+          const SizedBox(height: 6),
+          child,
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPeople() {
+    final people = _peoplePool;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        ...people.map((p) => Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Checkbox(
+                  value: _people.contains(p),
+                  onChanged: (v) => setState(() {
+                    if (v == true) {
+                      _people.add(p);
+                    } else {
+                      _people.remove(p);
+                    }
+                  }),
+                ),
+                Text(p),
+              ],
+            )),
+        SizedBox(
+          width: 160,
+          child: TextField(
+            controller: _tempPerson,
+            decoration: const InputDecoration(hintText: '临时人员姓名'),
+            onSubmitted: (v) {
+              final t = v.trim();
+              if (t.isEmpty) return;
+              setState(() {
+                _people.add(t);
+                _peoplePool.add(t);
+              });
+              _tempPerson.clear();
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBlocks() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ..._blocks.asMap().entries.map((entry) {
+          final i = entry.key;
+          final b = entry.value;
+          if (b.isImage) return _imageBlock(b, i);
+          return _textBlock(b, i);
+        }),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            OutlinedButton.icon(
+              onPressed: () {
+                final nb = Block(type: 'text', text: '');
+                setState(() {
+                  _blocks.add(nb);
+                  _ctrls[nb] = TextEditingController();
+                });
+                _refreshTitle();
+              },
+              icon: const Icon(Icons.edit),
+              label: const Text('加文字'),
+            ),
+            const SizedBox(width: 10),
+            OutlinedButton.icon(
+              onPressed: () {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('拍照 / 相册选图待接入')),
+                );
+              },
+              icon: const Icon(Icons.image_outlined),
+              label: const Text('插图片'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _textBlock(Block b, int i) {
+    final ctrl = _ctrls[b]!;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              minLines: 2,
+              maxLines: null,
+              controller: ctrl,
+              onChanged: (v) {
+                b.text = v;
+                _autoFillLocation();
+                _refreshTitle();
+              },
+              decoration: const InputDecoration(hintText: '这段文字内容'),
+            ),
+          ),
+          IconButton(
+            onPressed: () => setState(() {
+              if (_blocks.length > 1) {
+                final removed = _blocks.removeAt(i);
+                _ctrls.remove(removed);
+              }
+              _refreshTitle();
+            }),
+            icon: const Icon(Icons.delete_outline, color: Colors.grey),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _imageBlock(Block b, int i) {
+    final source = b.localPath.isNotEmpty ? b.localPath : b.key;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            height: 120,
+            decoration: BoxDecoration(
+              color: Colors.grey[200],
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: const Center(child: Icon(Icons.image, size: 36, color: Colors.grey)),
+          ),
+          const SizedBox(height: 4),
+          Text('图片：$source', style: TextStyle(fontSize: 11, color: Colors.grey[600])),
+          Align(
+            alignment: Alignment.centerRight,
+            child: IconButton(
+              onPressed: () => setState(() => _blocks.removeAt(i)),
+              icon: const Icon(Icons.delete_outline, color: Colors.grey),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
