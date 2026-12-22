@@ -1,0 +1,39 @@
+name: 打包未签名 IPA（供巨魔安装）
+
+# 手动点“Run workflow”触发；打 v* 标签推送也会自动出包。
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.4
+          channel: stable
+
+      - name: 拉取依赖
+        run: flutter pub get
+
+      - name: 编译未签名 iOS 包
+        # --no-codesign：不做苹果签名，产物交给巨魔绕过签名校验安装。
+        run: flutter build ipa --release --no-codesign
+
+      - name: 定位 IPA
+        run: |
+          ls -lh build/ios/ipa/
+
+      - name: 上传 IPA 到构件
+        uses: actions/upload-artifact@v4
+        with:
+          name: 工作笔记-未签名-IPA
+          path: build/ios/ipa/*.ipa
+          retention-days: 30
