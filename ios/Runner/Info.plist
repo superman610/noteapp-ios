@@ -15,7 +15,13 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>noteapp</string>
+	<string>工作笔记</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>zh-Hans</string>
+		<string>zh</string>
+		<string>en</string>
+	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>拍摄现场照片附到笔记里</string>
 	<key>NSPhotoLibraryUsageDescription</key>
