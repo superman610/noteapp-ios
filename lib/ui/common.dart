@@ -87,6 +87,10 @@ class CachedImage extends StatefulWidget {
   final BoxFit fit;
   final String emptyHint;
 
+  /// 按宽度完整显示：不固定高度，图片按自身比例铺开不裁切；点开进查看器看原图。
+  /// 对齐安卓 FIT_CENTER + WRAP_CONTENT 的做法。
+  final bool adaptive;
+
   const CachedImage({
     super.key,
     required this.block,
@@ -94,6 +98,7 @@ class CachedImage extends StatefulWidget {
     this.width,
     this.fit = BoxFit.cover,
     this.emptyHint = '暂无照片',
+    this.adaptive = false,
   });
 
   @override
@@ -109,6 +114,14 @@ class _CachedImageState extends State<CachedImage> {
     _future = PhotoCache.ensureLocal(widget.block);
   }
 
+  BoxFit get _fit => widget.adaptive ? BoxFit.fitWidth : widget.fit;
+
+  double? get _height => widget.adaptive ? null : widget.height;
+
+  double? get _width => widget.adaptive ? double.infinity : widget.width;
+
+  Widget _render(File file) => Image.file(file, height: _height, width: _width, fit: _fit);
+
   @override
   Widget build(BuildContext context) {
     final b = widget.block;
@@ -116,8 +129,7 @@ class _CachedImageState extends State<CachedImage> {
     if (b.localPath.isNotEmpty) {
       final local = File(b.localPath);
       if (local.existsSync()) {
-        return Image.file(local,
-            height: widget.height, width: widget.width, fit: widget.fit);
+        return _render(local);
       }
     }
     if (b.key.isEmpty) return _empty();
@@ -126,8 +138,7 @@ class _CachedImageState extends State<CachedImage> {
       builder: (_, snap) {
         final file = snap.data;
         if (file != null && file.existsSync()) {
-          return Image.file(file,
-              height: widget.height, width: widget.width, fit: widget.fit);
+          return _render(file);
         }
         if (snap.connectionState == ConnectionState.waiting) {
           return _loading();
@@ -138,14 +149,14 @@ class _CachedImageState extends State<CachedImage> {
   }
 
   Widget _loading() => Container(
-        height: widget.height,
+        height: widget.adaptive ? 120 : widget.height,
         width: widget.width,
         color: Colors.grey[200],
         child: const Center(child: CircularProgressIndicator()),
       );
 
   Widget _empty() => Container(
-        height: widget.height,
+        height: widget.adaptive ? 120 : widget.height,
         width: widget.width,
         decoration: BoxDecoration(
           color: Colors.grey[200],
@@ -163,13 +174,22 @@ class _CachedImageState extends State<CachedImage> {
           if (!snap.hasData) return _loading();
           return Image.network(
             snap.data!,
-            height: widget.height,
-            width: widget.width,
-            fit: widget.fit,
+            height: _height,
+            width: _width,
+            fit: _fit,
             errorBuilder: (_, __, ___) => _empty(),
           );
         },
       );
+}
+
+/// 图片下方的状态提示文案，对齐安卓详情页：本地在说可放大，只有云端编号说看高清原图。
+String imageStatusHint(Block b) {
+  final localOk =
+      b.localPath.isNotEmpty && File(b.localPath).existsSync();
+  if (localOk) return '点击图片可放大查看';
+  if (b.key.isNotEmpty) return '点击查看高清原图';
+  return '图片暂未上传到云端';
 }
 
 /// 按钮上的文字：单行显示，挤不下时省略，不折成两行。

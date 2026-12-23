@@ -41,7 +41,7 @@ class _MemoListPageState extends State<MemoListPage> {
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool manual = false}) async {
     final m = await NoteDatabase.instance.allMemos();
     if (!mounted) return;
     setState(() {
@@ -49,7 +49,7 @@ class _MemoListPageState extends State<MemoListPage> {
       _loading = false;
     });
     MemoUploader.retryPending();
-    CloudSync.sync().then((r) {
+    CloudSync.sync(manual: manual).then((r) {
       if (!mounted) return;
       if ((r['added'] ?? 0) + (r['updated'] ?? 0) > 0) _reload();
     });
@@ -108,7 +108,7 @@ class _MemoListPageState extends State<MemoListPage> {
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
                 : RefreshIndicator(
-                    onRefresh: _load,
+                    onRefresh: () => _load(manual: true),
                     child: _filtered.isEmpty
                         ? ListView(children: const [Center(child: Padding(padding: EdgeInsets.all(32), child: Text('还没有备忘')))])
                         : ListView.separated(
@@ -221,16 +221,22 @@ class _MemoDetailPageState extends State<MemoDetailPage> {
   Widget _memoImage(Block b) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
-      child: GestureDetector(
-        onTap: () => _openViewer(b),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: CachedImage(
-            block: b,
-            height: 140,
-            width: double.infinity,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          GestureDetector(
+            onTap: () => _openViewer(b),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: CachedImage(block: b, adaptive: true),
+            ),
           ),
-        ),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(imageStatusHint(b),
+                style: TextStyle(fontSize: 11, color: Colors.grey[600])),
+          ),
+        ],
       ),
     );
   }
@@ -462,7 +468,11 @@ class _MemoEditPageState extends State<MemoEditPage> {
   }
 
   Future<void> _pickImageAfter(int index, ImageSource source) async {
-    final picked = await ImagePicker().pickImage(source: source, imageQuality: 85);
+    final picked = await ImagePicker().pickImage(
+      source: source,
+      imageQuality: 85,
+      maxWidth: 1600,
+    );
     if (picked == null) return;
     final path = await PhotoStore.persistPicked(picked);
     final nb = Block(type: 'image', localPath: path);
@@ -576,15 +586,30 @@ class _MemoEditPageState extends State<MemoEditPage> {
     );
   }
 
+  void _openViewer(Block b) {
+    final imgs = _blocks.where((x) => x.isImage).toList();
+    final idx = imgs.indexOf(b);
+    if (imgs.isEmpty) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ImageViewerPage(blocks: imgs, startIndex: idx < 0 ? 0 : idx),
+      ),
+    );
+  }
+
   Widget _imageBlock(Block b, int i) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: CachedImage(block: b, height: 120, width: double.infinity),
+          GestureDetector(
+            onTap: () => _openViewer(b),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: CachedImage(block: b, adaptive: true),
+            ),
           ),
           TextField(
             controller: _ctrl(b),

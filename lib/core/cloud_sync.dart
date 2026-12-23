@@ -28,8 +28,10 @@ class CloudSync {
         AppLog.instance.i('云端同步', '还没填七牛 AccessKey 和 SecretKey，跳过同步');
         return result;
       }
-      await _syncNotes(result);
-      await _syncMemos(result);
+      // 手动下拉刷新：清空上一轮失败清单，全部重试一遍；自动模式先跳过失败条目。
+      if (manual) await Prefs.clearFailedKeys();
+      await _syncNotes(result, manual);
+      await _syncMemos(result, manual);
       AppLog.instance.i('云端同步',
           '同步完成：新增 ${result['added']} 条，更新 ${result['updated']} 条');
     } catch (e) {
@@ -42,7 +44,7 @@ class CloudSync {
 
   // ===== 笔记 =====
 
-  static Future<void> _syncNotes(Map<String, int> result) async {
+  static Future<void> _syncNotes(Map<String, int> result, bool manual) async {
     final list = await QiniuClient.listCloudNotes();
     final notes = (list['notes'] as List? ?? []);
     if (notes.isEmpty) return;
@@ -64,14 +66,19 @@ class CloudSync {
     final db = NoteDatabase.instance;
     for (final entry in byRid.values) {
       final url = entry['url'] as String? ?? '';
+      final cloudKey = entry['key'] as String? ?? '';
       if (url.isEmpty) continue;
       try {
+        final existing = await db.findByRemoteId(_ridFromKey(cloudKey));
+        // 自动模式：本机已有、上一轮没拉下来的，先跳过，避免每轮干等超时。
+        if (!manual && existing != null && await Prefs.isFailedKey(cloudKey)) {
+          continue;
+        }
         final body = await _httpGetRetry(url);
         final json = jsonDecode(body) as Map<String, dynamic>;
         final remote = _noteFromJson(json);
         if (remote.remoteId.isEmpty) continue;
 
-        final existing = await db.findByRemoteId(remote.remoteId);
         if (existing != null) {
           if (!_shouldOverwrite(existing.updatedAt, remote.updatedAt)) {
             continue;
@@ -87,14 +94,15 @@ class CloudSync {
           result['added'] = (result['added'] ?? 0) + 1;
         }
       } catch (e) {
-        AppLog.instance.w('云端同步', '这条笔记没拉下来，先跳过：${entry['key']}，原因：$e');
+        AppLog.instance.w('云端同步', '这条笔记没拉下来，先跳过：$cloudKey，原因：$e');
+        if (cloudKey.isNotEmpty) await Prefs.markFailedKeys([cloudKey]);
       }
     }
   }
 
   // ===== 备忘 =====
 
-  static Future<void> _syncMemos(Map<String, int> result) async {
+  static Future<void> _syncMemos(Map<String, int> result, bool manual) async {
     final items = await QiniuClient.listCloudKeys('memos/', r'^memos/[^/]+\.json$');
     if (items.isEmpty) return;
 
@@ -110,14 +118,18 @@ class CloudSync {
     final db = NoteDatabase.instance;
     for (final entry in byRid.values) {
       final url = entry['url'] as String? ?? '';
+      final cloudKey = entry['key'] as String? ?? '';
       if (url.isEmpty) continue;
       try {
+        final existing = await db.memoByRemoteId(_ridFromMemoKey(cloudKey));
+        if (!manual && existing != null && await Prefs.isFailedKey(cloudKey)) {
+          continue;
+        }
         final body = await _httpGetRetry(url);
         final json = jsonDecode(body) as Map<String, dynamic>;
         final remote = _memoFromJson(json);
         if (remote.remoteId.isEmpty) continue;
 
-        final existing = await db.memoByRemoteId(remote.remoteId);
         if (existing != null) {
           if (!_shouldOverwrite(existing.updatedAt, remote.updatedAt)) {
             continue;
@@ -131,7 +143,8 @@ class CloudSync {
           result['added'] = (result['added'] ?? 0) + 1;
         }
       } catch (e) {
-        AppLog.instance.w('云端同步', '这条备忘没拉下来，先跳过：${entry['key']}，原因：$e');
+        AppLog.instance.w('云端同步', '这条备忘没拉下来，先跳过：$cloudKey，原因：$e');
+        if (cloudKey.isNotEmpty) await Prefs.markFailedKeys([cloudKey]);
       }
     }
   }

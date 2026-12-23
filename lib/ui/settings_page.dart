@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../cloud/llm_client.dart';
 import '../core/app_log.dart';
+import '../core/cleanup.dart';
 import '../core/cloud_sync.dart';
 import '../core/password_gate.dart';
 import '../core/prefs.dart';
@@ -139,6 +140,23 @@ class _SettingsPageState extends State<SettingsPage> {
       if (mounted) setState(() => _backupMsg = msg);
     } catch (e) {
       if (mounted) setState(() => _backupMsg = '恢复失败：$e');
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
+  Future<void> _cleanCache() async {
+    setState(() {
+      _backupBusy = true;
+      _backupMsg = '正在清理缓存…';
+    });
+    try {
+      final n = await Cleanup.cleanOrphanCache();
+      if (mounted) {
+        setState(() => _backupMsg = n > 0 ? '已清掉 $n 张没被引用的缓存照片' : '没有需要清理的缓存照片');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _backupMsg = '清理失败：$e');
     } finally {
       if (mounted) setState(() => _backupBusy = false);
     }
@@ -582,6 +600,14 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ],
             ),
+            const SizedBox(height: 6),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                onPressed: _backupBusy ? null : _cleanCache,
+                child: buttonLabel('清理未引用的缓存照片'),
+              ),
+            ),
             if (_backupMsg.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
@@ -861,15 +887,36 @@ class _ListEditorState extends State<_ListEditor> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: _items
-              .map((item) => Chip(
-                    label: Text(item),
-                    onDeleted: () => _remove(item),
-                  ))
-              .toList(),
+        if (_items.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 10),
+            child: Text('暂无内容，可在下方添加。', style: TextStyle(color: kTextSub, fontSize: 13)),
+          ),
+        ReorderableListView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: _items.length,
+          onReorder: (oldIndex, newIndex) {
+            setState(() {
+              if (newIndex > oldIndex) newIndex--;
+              final item = _items.removeAt(oldIndex);
+              _items.insert(newIndex, item);
+            });
+            widget.save(_items);
+          },
+          itemBuilder: (_, i) {
+            final item = _items[i];
+            return ListTile(
+              key: ValueKey(item),
+              dense: true,
+              leading: const Icon(Icons.drag_handle, color: Colors.grey),
+              title: Text(item),
+              trailing: IconButton(
+                onPressed: () => _remove(item),
+                icon: const Icon(Icons.close, color: Colors.grey),
+              ),
+            );
+          },
         ),
         Row(
           children: [

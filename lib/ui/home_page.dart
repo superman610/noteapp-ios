@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/cleanup.dart';
 import '../core/cloud_sync.dart';
 import '../core/cloud_delete.dart';
 import '../core/note_uploader.dart';
@@ -38,6 +39,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _load() async {
+    Cleanup.pruneOrphanBlocks();
     final notes = await NoteDatabase.instance.all();
     if (!mounted) return;
     setState(() {
@@ -60,7 +62,7 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _refreshAll() async {
     NoteUploader.retryPending();
-    await CloudSync.sync();
+    await CloudSync.sync(manual: true);
     final notes = await NoteDatabase.instance.all();
     if (!mounted) return;
     setState(() => _notes = notes);

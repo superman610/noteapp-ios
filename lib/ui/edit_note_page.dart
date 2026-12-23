@@ -14,6 +14,7 @@ import '../db/note_database.dart';
 import '../models/block.dart';
 import '../models/note.dart';
 import 'common.dart';
+import 'image_viewer_page.dart';
 
 /// 新建 / 编辑笔记。
 class EditNotePage extends StatefulWidget {
@@ -111,7 +112,11 @@ class _EditNotePageState extends State<EditNotePage> {
   }
 
   Future<void> _pickImage(ImageSource source) async {
-    final picked = await ImagePicker().pickImage(source: source, imageQuality: 85);
+    final picked = await ImagePicker().pickImage(
+      source: source,
+      imageQuality: 85,
+      maxWidth: 1600,
+    );
     if (picked == null) return;
     final path = await PhotoStore.persistPicked(picked);
     setState(() {
@@ -528,18 +533,29 @@ class _EditNotePageState extends State<EditNotePage> {
     );
   }
 
+  void _openViewer(Block b) {
+    final imgs = _blocks.where((x) => x.isImage).toList();
+    final idx = imgs.indexOf(b);
+    if (imgs.isEmpty) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ImageViewerPage(blocks: imgs, startIndex: idx < 0 ? 0 : idx),
+      ),
+    );
+  }
+
   Widget _imageBlock(Block b, int i) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: CachedImage(
-              block: b,
-              height: 120,
-              width: double.infinity,
+          GestureDetector(
+            onTap: () => _openViewer(b),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: CachedImage(block: b, adaptive: true),
             ),
           ),
           const SizedBox(height: 4),

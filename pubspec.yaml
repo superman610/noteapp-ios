@@ -31,6 +31,10 @@ dependencies:
   image_picker: ^1.1.2
   # 系统分享（文字、文件、照片）
   share_plus: ^10.1.0
+  # 详情页内置网页查看（打开云端卡片网页）
+  webview_flutter: ^4.10.0
+  # 把查看器里的照片保存到系统相册
+  saver_gallery: ^5.1.0
 
 dev_dependencies:
   flutter_test:

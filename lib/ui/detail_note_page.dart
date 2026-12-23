@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../cloud/qiniu_client.dart';
 import '../core/cloud_delete.dart';
 import '../core/note_uploader.dart';
 import '../core/password_gate.dart';
@@ -10,6 +11,7 @@ import '../models/note.dart';
 import 'common.dart';
 import 'edit_note_page.dart';
 import 'image_viewer_page.dart';
+import 'webview_page.dart';
 
 /// 笔记详情查看。
 class DetailNotePage extends StatefulWidget {
@@ -46,6 +48,18 @@ class _DetailNotePageState extends State<DetailNotePage> {
     await NoteDatabase.instance.update(n);
     if (!mounted) return;
     setState(() {});
+  }
+
+  Future<void> _openWebView() async {
+    final n = _note;
+    if (n == null || n.status != 2) return;
+    final key = QiniuClient.noteKey(n, 'html');
+    final url = await QiniuClient.versionedUrl(n, key);
+    if (!mounted) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => WebViewPage(title: n.title, url: url)),
+    );
   }
 
   Future<void> _retryUpload() async {
@@ -186,15 +200,20 @@ class _DetailNotePageState extends State<DetailNotePage> {
             },
             icon: const Icon(Icons.edit),
           ),
+          IconButton(
+            tooltip: '分享',
+            onPressed: _shareNote,
+            icon: const Icon(Icons.share_outlined),
+          ),
           PopupMenuButton<String>(
             onSelected: (v) {
               if (v == 'retry') _retryUpload();
-              if (v == 'share') _shareNote();
+              if (v == 'web') _openWebView();
               if (v == 'delete') _deleteNote();
             },
             itemBuilder: (_) => [
-              const PopupMenuItem(value: 'retry', child: Text('重新上传')),
-              const PopupMenuItem(value: 'share', child: Text('分享')),
+              if (n.status == 3) const PopupMenuItem(value: 'retry', child: Text('重新上传')),
+              if (n.status == 2) const PopupMenuItem(value: 'web', child: Text('网页查看')),
               const PopupMenuItem(value: 'delete', child: Text('删除', style: TextStyle(color: Colors.red))),
             ],
           ),
@@ -259,16 +278,17 @@ class _DetailNotePageState extends State<DetailNotePage> {
             onTap: () => _openViewer(b),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(8),
-              child: CachedImage(
-                block: b,
-                height: 160,
-                width: double.infinity,
-              ),
+              child: CachedImage(block: b, adaptive: true),
             ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(imageStatusHint(b),
+                style: TextStyle(fontSize: 11, color: Colors.grey[600])),
           ),
           if (b.text.trim().isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 4),
+              padding: const EdgeInsets.only(top: 2),
               child: Text(b.text, style: TextStyle(fontSize: 12, color: Colors.grey[700])),
             ),
         ],
