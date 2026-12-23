@@ -1,8 +1,5 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
-import '../cloud/qiniu_client.dart';
 import '../core/cloud_delete.dart';
 import '../core/note_uploader.dart';
 import '../core/password_gate.dart';
@@ -253,54 +250,6 @@ class _DetailNotePageState extends State<DetailNotePage> {
   }
 
   Widget _imageBlock(Block b) {
-    final hasFile = b.localPath.isNotEmpty && File(b.localPath).existsSync();
-    Widget thumb;
-    if (hasFile) {
-      thumb = Image.file(
-        File(b.localPath),
-        height: 160,
-        width: double.infinity,
-        fit: BoxFit.cover,
-      );
-    } else if (b.key.isNotEmpty) {
-      thumb = FutureBuilder<String>(
-        future: QiniuClient.publicUrl(b.key),
-        builder: (_, snap) {
-          if (!snap.hasData) {
-            return Container(
-              height: 160,
-              width: double.infinity,
-              color: Colors.grey[200],
-              child: const Center(child: CircularProgressIndicator()),
-            );
-          }
-          return Image.network(
-            snap.data!,
-            height: 160,
-            width: double.infinity,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => Container(
-              height: 160,
-              width: double.infinity,
-              decoration: BoxDecoration(color: Colors.grey[200], borderRadius: BorderRadius.circular(8)),
-              child: Center(child: Text('照片加载失败', style: TextStyle(color: Colors.grey[600], fontSize: 13))),
-            ),
-          );
-        },
-      );
-    } else {
-      thumb = Container(
-        height: 160,
-        width: double.infinity,
-        decoration: BoxDecoration(
-          color: Colors.grey[200],
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Center(
-          child: Text('暂无照片', style: TextStyle(color: Colors.grey[600], fontSize: 13)),
-        ),
-      );
-    }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
@@ -308,7 +257,14 @@ class _DetailNotePageState extends State<DetailNotePage> {
         children: [
           GestureDetector(
             onTap: () => _openViewer(b),
-            child: ClipRRect(borderRadius: BorderRadius.circular(8), child: thumb),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: CachedImage(
+                block: b,
+                height: 160,
+                width: double.infinity,
+              ),
+            ),
           ),
           if (b.text.trim().isNotEmpty)
             Padding(

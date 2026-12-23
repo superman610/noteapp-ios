@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../core/cloud_sync.dart';
 import '../core/cloud_delete.dart';
 import '../core/note_uploader.dart';
 import '../core/password_gate.dart';
+import '../core/settings_backup.dart';
 import '../core/share_helper.dart';
 import '../db/note_database.dart';
 import '../models/note.dart';
@@ -43,6 +45,25 @@ class _HomePageState extends State<HomePage> {
       _loading = false;
     });
     NoteUploader.retryPending();
+    _syncInBackground();
+  }
+
+  Future<void> _syncInBackground() async {
+    await SettingsBackup.autoBackupIfNeeded();
+    final r = await CloudSync.sync();
+    if (!mounted) return;
+    if ((r['added'] ?? 0) + (r['updated'] ?? 0) > 0) {
+      final notes = await NoteDatabase.instance.all();
+      setState(() => _notes = notes);
+    }
+  }
+
+  Future<void> _refreshAll() async {
+    NoteUploader.retryPending();
+    await CloudSync.sync();
+    final notes = await NoteDatabase.instance.all();
+    if (!mounted) return;
+    setState(() => _notes = notes);
   }
 
   void _enterMulti() {
@@ -211,7 +232,7 @@ class _HomePageState extends State<HomePage> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
-              onRefresh: _load,
+              onRefresh: _refreshAll,
               child: _notes.isEmpty
                   ? ListView(children: const [EmptyHint(text: '还没有笔记，点下面中间的加号新建一条')])
                   : ListView.separated(

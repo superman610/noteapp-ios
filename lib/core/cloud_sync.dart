@@ -1,0 +1,277 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+
+import '../cloud/qiniu_client.dart';
+import '../core/app_log.dart';
+import '../core/prefs.dart';
+import '../db/note_database.dart';
+import '../models/block.dart';
+import '../models/memo.dart';
+import '../models/note.dart';
+
+/// 静默从云端拉取最新笔记和备忘，归并到本机：
+/// 本机已有就按修改时间比对，云端更新才覆盖；本机没有就新增。
+/// 对齐安卓端 CloudRestore.syncNotesAsync。照片不在这里批量下载，进详情页时再按需走缓存。
+class CloudSync {
+  CloudSync._();
+
+  static bool _running = false;
+
+  static Future<Map<String, int>> sync({bool manual = false}) async {
+    if (_running) return {'added': 0, 'updated': 0};
+    _running = true;
+    final result = {'added': 0, 'updated': 0};
+    try {
+      if (!await Prefs.directMode()) {
+        AppLog.instance.i('云端同步', '还没填七牛 AccessKey 和 SecretKey，跳过同步');
+        return result;
+      }
+      await _syncNotes(result);
+      await _syncMemos(result);
+      AppLog.instance.i('云端同步',
+          '同步完成：新增 ${result['added']} 条，更新 ${result['updated']} 条');
+    } catch (e) {
+      AppLog.instance.e('云端同步', '同步失败', e);
+    } finally {
+      _running = false;
+    }
+    return result;
+  }
+
+  // ===== 笔记 =====
+
+  static Future<void> _syncNotes(Map<String, int> result) async {
+    final list = await QiniuClient.listCloudNotes();
+    final notes = (list['notes'] as List? ?? []);
+    if (notes.isEmpty) return;
+
+    // 同一编号可能留两份残留，按上传时间取最新那份。
+    final byRid = <String, Map<String, dynamic>>{};
+    for (final item in notes) {
+      final it = Map<String, dynamic>.from(item as Map);
+      final key = it['key'] as String? ?? '';
+      final rid = _ridFromKey(key);
+      if (rid.isEmpty) continue;
+      final pt = (it['putTime'] as num? ?? 0).toInt();
+      final old = byRid[rid];
+      if (old == null || pt >= (old['putTime'] as num? ?? 0).toInt()) {
+        byRid[rid] = it;
+      }
+    }
+
+    final db = NoteDatabase.instance;
+    for (final entry in byRid.values) {
+      final url = entry['url'] as String? ?? '';
+      if (url.isEmpty) continue;
+      try {
+        final body = await _httpGetRetry(url);
+        final json = jsonDecode(body) as Map<String, dynamic>;
+        final remote = _noteFromJson(json);
+        if (remote.remoteId.isEmpty) continue;
+
+        final existing = await db.findByRemoteId(remote.remoteId);
+        if (existing != null) {
+          if (!_shouldOverwrite(existing.updatedAt, remote.updatedAt)) {
+            continue;
+          }
+          // 云端旧版没带重点标记时，沿用本机重点。
+          if (!json.containsKey('starred')) remote.starred = existing.starred;
+          _keepLocalPhotoPaths(existing, remote);
+          remote.id = existing.id;
+          await db.update(remote);
+          result['updated'] = (result['updated'] ?? 0) + 1;
+        } else {
+          await db.insert(remote);
+          result['added'] = (result['added'] ?? 0) + 1;
+        }
+      } catch (e) {
+        AppLog.instance.w('云端同步', '这条笔记没拉下来，先跳过：${entry['key']}，原因：$e');
+      }
+    }
+  }
+
+  // ===== 备忘 =====
+
+  static Future<void> _syncMemos(Map<String, int> result) async {
+    final items = await QiniuClient.listCloudKeys('memos/', r'^memos/[^/]+\.json$');
+    if (items.isEmpty) return;
+
+    final byRid = <String, Map<String, dynamic>>{};
+    for (final item in items) {
+      final it = Map<String, dynamic>.from(item as Map);
+      final key = it['key'] as String? ?? '';
+      final rid = _ridFromMemoKey(key);
+      if (rid.isEmpty) continue;
+      byRid[rid] = it;
+    }
+
+    final db = NoteDatabase.instance;
+    for (final entry in byRid.values) {
+      final url = entry['url'] as String? ?? '';
+      if (url.isEmpty) continue;
+      try {
+        final body = await _httpGetRetry(url);
+        final json = jsonDecode(body) as Map<String, dynamic>;
+        final remote = _memoFromJson(json);
+        if (remote.remoteId.isEmpty) continue;
+
+        final existing = await db.memoByRemoteId(remote.remoteId);
+        if (existing != null) {
+          if (!_shouldOverwrite(existing.updatedAt, remote.updatedAt)) {
+            continue;
+          }
+          _keepLocalMemoPhotoPaths(existing, remote);
+          remote.id = existing.id;
+          await db.updateMemo(remote);
+          result['updated'] = (result['updated'] ?? 0) + 1;
+        } else {
+          await db.insertMemo(remote);
+          result['added'] = (result['added'] ?? 0) + 1;
+        }
+      } catch (e) {
+        AppLog.instance.w('云端同步', '这条备忘没拉下来，先跳过：${entry['key']}，原因：$e');
+      }
+    }
+  }
+
+  // ===== 归并规则 =====
+
+  /// 云端这份没有修改时间，或本机更新，就保留本机不覆盖。
+  static bool _shouldOverwrite(int localUpdatedAt, int cloudUpdatedAt) {
+    if (cloudUpdatedAt <= 0) return false;
+    if (localUpdatedAt > 0 && localUpdatedAt > cloudUpdatedAt) return false;
+    return true;
+  }
+
+  static void _keepLocalPhotoPaths(Note old, Note fresh) {
+    for (final fb in fresh.blocks) {
+      if (!fb.isImage || fb.key.isEmpty) continue;
+      if (fb.localPath.isNotEmpty && FileExists(fb.localPath)) continue;
+      for (final ob in old.blocks) {
+        if (!ob.isImage) continue;
+        if (fb.key == ob.key && ob.localPath.isNotEmpty && FileExists(ob.localPath)) {
+          fb.localPath = ob.localPath;
+          break;
+        }
+      }
+    }
+    fresh.syncPhotoLists();
+  }
+
+  static void _keepLocalMemoPhotoPaths(Memo old, Memo fresh) {
+    for (final fb in fresh.blocks) {
+      if (!fb.isImage || fb.key.isEmpty) continue;
+      if (fb.localPath.isNotEmpty && FileExists(fb.localPath)) continue;
+      for (final ob in old.blocks) {
+        if (!ob.isImage) continue;
+        if (fb.key == ob.key && ob.localPath.isNotEmpty && FileExists(ob.localPath)) {
+          fb.localPath = ob.localPath;
+          break;
+        }
+      }
+    }
+  }
+
+  // ===== 解析 =====
+
+  static Note _noteFromJson(Map<String, dynamic> o) {
+    final n = Note();
+    n.remoteId = (o['id'] as String? ?? '');
+    n.title = (o['title'] as String? ?? '');
+    n.location = (o['location'] as String? ?? '');
+    n.type = (o['type'] as String? ?? '巡检');
+    n.eventTime = (o['eventTime'] as num? ?? 0).toInt();
+    n.body = (o['body'] as String? ?? '');
+    n.updatedAt = (o['updatedAt'] as num? ?? 0).toInt();
+    n.createdAt = (o['createdAt'] as num? ?? n.eventTime).toInt();
+    n.starred = (o['starred'] as num? ?? 0).toInt();
+    n.status = 2;
+    n.lastError = '';
+
+    final people = (o['people'] as List? ?? []);
+    n.people = people.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList();
+
+    final blocks = (o['blocks'] as List? ?? []);
+    for (final b in blocks) {
+      final bj = Map<String, dynamic>.from(b as Map);
+      final type = bj['type'] as String? ?? 'text';
+      final block = Block(
+        type: type,
+        text: bj['text'] as String? ?? '',
+        key: bj['key'] as String? ?? '',
+        thumbKey: bj['thumbKey'] as String? ?? '',
+      );
+      n.blocks.add(block);
+    }
+    if (n.blocks.isEmpty && n.body.trim().isNotEmpty) {
+      n.blocks.add(Block(type: 'text', text: n.body));
+    }
+    n.syncPhotoLists();
+    return n;
+  }
+
+  static Memo _memoFromJson(Map<String, dynamic> o) {
+    final m = Memo();
+    m.remoteId = (o['id'] as String? ?? '');
+    m.title = (o['title'] as String? ?? '');
+    m.body = (o['body'] as String? ?? '');
+    m.content = (o['content'] as String? ?? '');
+    m.done = (o['done'] as num? ?? 0).toInt();
+    m.createdAt = (o['createdAt'] as num? ?? 0).toInt();
+    m.updatedAt = (o['updatedAt'] as num? ?? 0).toInt();
+    m.status = 2;
+    m.lastError = '';
+    final blocks = (o['blocks'] as List? ?? []);
+    for (final b in blocks) {
+      final bj = Map<String, dynamic>.from(b as Map);
+      final type = bj['type'] as String? ?? 'text';
+      m.blocks.add(Block(
+        type: type,
+        text: bj['text'] as String? ?? '',
+        key: bj['key'] as String? ?? '',
+      ));
+    }
+    if (m.blocks.isEmpty && m.body.trim().isNotEmpty) {
+      m.blocks.add(Block(type: 'text', text: m.body));
+    }
+    return m;
+  }
+
+  // ===== 工具 =====
+
+  static String _ridFromKey(String key) {
+    if (key.isEmpty) return '';
+    final name = key.substring(key.lastIndexOf('/') + 1);
+    return name.endsWith('.json') ? name.substring(0, name.length - 5) : name;
+  }
+
+  static String _ridFromMemoKey(String key) {
+    // memos/<rid>.json
+    if (key.isEmpty) return '';
+    final name = key.substring(key.lastIndexOf('/') + 1);
+    return name.endsWith('.json') ? name.substring(0, name.length - 5) : name;
+  }
+
+  static Future<String> _httpGetRetry(String url) async {
+    Object? last;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final resp = await http.get(Uri.parse(url));
+        if (resp.statusCode < 200 || resp.statusCode >= 300) {
+          throw Exception('网络请求失败 ${resp.statusCode}');
+        }
+        return resp.body;
+      } catch (e) {
+        last = e;
+        if (attempt == 0) await Future.delayed(const Duration(milliseconds: 600));
+      }
+    }
+    throw last ?? Exception('网络请求失败');
+  }
+
+  // 方便单测判断文件是否存在，避免在工具类里直接漏导入 dart:io。
+  static bool FileExists(String path) =>
+      path.isNotEmpty && File(path).existsSync();
+}

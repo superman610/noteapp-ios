@@ -1,5 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
+import '../cloud/qiniu_client.dart';
+import '../core/photo_cache.dart';
+import '../models/block.dart';
 import '../models/note.dart';
 
 /// 安卓版配色：主蓝 #1677FF，深蓝 #0958D9，页面背景 #F4F6F8，卡片白。
@@ -72,6 +77,91 @@ String bodyPreview(Note n) {
   }
   if (texts.isEmpty && n.body.trim().isNotEmpty) return n.body.trim();
   return texts.join('\n');
+}
+
+/// 走本地缓存的照片：先看本机有没有文件，没有就从云端下载到缓存目录再读本地。
+class CachedImage extends StatefulWidget {
+  final Block block;
+  final double? height;
+  final double? width;
+  final BoxFit fit;
+  final String emptyHint;
+
+  const CachedImage({
+    super.key,
+    required this.block,
+    this.height,
+    this.width,
+    this.fit = BoxFit.cover,
+    this.emptyHint = '暂无照片',
+  });
+
+  @override
+  State<CachedImage> createState() => _CachedImageState();
+}
+
+class _CachedImageState extends State<CachedImage> {
+  late final Future<File?> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = PhotoCache.ensureLocal(widget.block);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final b = widget.block;
+    if (b.key.isEmpty) return _empty();
+    return FutureBuilder<File?>(
+      future: _future,
+      builder: (_, snap) {
+        final file = snap.data;
+        if (file != null && file.existsSync()) {
+          return Image.file(file,
+              height: widget.height, width: widget.width, fit: widget.fit);
+        }
+        if (snap.connectionState == ConnectionState.waiting) {
+          return _loading();
+        }
+        return _networkFallback();
+      },
+    );
+  }
+
+  Widget _loading() => Container(
+        height: widget.height,
+        width: widget.width,
+        color: Colors.grey[200],
+        child: const Center(child: CircularProgressIndicator()),
+      );
+
+  Widget _empty() => Container(
+        height: widget.height,
+        width: widget.width,
+        decoration: BoxDecoration(
+          color: Colors.grey[200],
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Center(
+          child: Text(widget.emptyHint,
+              style: TextStyle(color: Colors.grey[600], fontSize: 13)),
+        ),
+      );
+
+  Widget _networkFallback() => FutureBuilder<String>(
+        future: QiniuClient.publicUrl(widget.block.key),
+        builder: (_, snap) {
+          if (!snap.hasData) return _loading();
+          return Image.network(
+            snap.data!,
+            height: widget.height,
+            width: widget.width,
+            fit: widget.fit,
+            errorBuilder: (_, __, ___) => _empty(),
+          );
+        },
+      );
 }
 
 /// 空列表提示。

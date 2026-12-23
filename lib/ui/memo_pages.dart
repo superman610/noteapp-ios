@@ -4,14 +4,15 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
 
-import '../cloud/qiniu_client.dart';
 import '../core/cloud_delete.dart';
+import '../core/cloud_sync.dart';
 import '../core/memo_uploader.dart';
 import '../core/password_gate.dart';
 import '../core/share_helper.dart';
 import '../db/note_database.dart';
 import '../models/block.dart';
 import '../models/memo.dart';
+import 'common.dart';
 import 'image_viewer_page.dart';
 
 /// 备忘列表。
@@ -47,6 +48,16 @@ class _MemoListPageState extends State<MemoListPage> {
       _loading = false;
     });
     MemoUploader.retryPending();
+    CloudSync.sync().then((r) {
+      if (!mounted) return;
+      if ((r['added'] ?? 0) + (r['updated'] ?? 0) > 0) _reload();
+    });
+  }
+
+  Future<void> _reload() async {
+    final m = await NoteDatabase.instance.allMemos();
+    if (!mounted) return;
+    setState(() => _memos = m);
   }
 
   List<Memo> get _filtered {
@@ -207,46 +218,18 @@ class _MemoDetailPageState extends State<MemoDetailPage> {
   }
 
   Widget _memoImage(Block b) {
-    final hasFile = b.localPath.isNotEmpty && File(b.localPath).existsSync();
-    Widget thumb;
-    if (hasFile) {
-      thumb = Image.file(File(b.localPath),
-          height: 140, width: double.infinity, fit: BoxFit.cover);
-    } else if (b.key.isNotEmpty) {
-      thumb = FutureBuilder<String>(
-        future: QiniuClient.publicUrl(b.key),
-        builder: (_, snap) {
-          if (!snap.hasData) {
-            return Container(
-                height: 140,
-                color: Colors.grey[200],
-                child: const Center(child: CircularProgressIndicator()));
-          }
-          return Image.network(
-            snap.data!,
-            height: 140,
-            width: double.infinity,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => Container(
-                height: 140,
-                color: Colors.grey[200],
-                child: Center(
-                    child: Text('照片加载失败',
-                        style: TextStyle(color: Colors.grey[600])))),
-          );
-        },
-      );
-    } else {
-      thumb = Container(
-          height: 140,
-          color: Colors.grey[200],
-          child: const Center(child: Text('暂无照片', style: TextStyle(color: Colors.grey))));
-    }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: GestureDetector(
         onTap: () => _openViewer(b),
-        child: ClipRRect(borderRadius: BorderRadius.circular(8), child: thumb),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: CachedImage(
+            block: b,
+            height: 140,
+            width: double.infinity,
+          ),
+        ),
       ),
     );
   }
@@ -437,8 +420,8 @@ class MemoEditPage extends StatefulWidget {
 
 class _MemoEditPageState extends State<MemoEditPage> {
   late TextEditingController _titleCtrl;
-  late TextEditingController _bodyCtrl;
   late List<Block> _blocks;
+  final Map<Block, TextEditingController> _ctrls = {};
   bool get _editing => widget.memo != null;
 
   @override
@@ -448,41 +431,105 @@ class _MemoEditPageState extends State<MemoEditPage> {
     _titleCtrl = TextEditingController(text: m?.title ?? '');
     _blocks = m?.blocks.map((b) => b.copy()).toList() ?? [Block(type: 'text', text: '')];
     if (_blocks.isEmpty) _blocks = [Block(type: 'text', text: '')];
-    _bodyCtrl = TextEditingController(
-      text: _blocks.where((b) => b.type == 'text').map((b) => b.text).join('\n'),
-    );
+    for (final b in _blocks) {
+      _ctrls[b] = TextEditingController(text: b.text);
+    }
   }
 
-  Future<void> _pickImage(ImageSource source) async {
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    for (final c in _ctrls.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  TextEditingController _ctrl(Block b) => _ctrls[b]!;
+
+  void _addTextAfter(int index) {
+    final nb = Block(type: 'text', text: '');
+    _blocks.insert(index + 1, nb);
+    _ctrls[nb] = TextEditingController();
+    setState(() {});
+  }
+
+  void _removeAt(int i) {
+    final removed = _blocks.removeAt(i);
+    _ctrls.remove(removed)?.dispose();
+    setState(() {});
+  }
+
+  Future<void> _pickImageAfter(int index, ImageSource source) async {
     final picked = await ImagePicker().pickImage(source: source, imageQuality: 85);
     if (picked == null) return;
-    setState(() {
-      _blocks.add(Block(type: 'image', localPath: picked.path));
-    });
+    final nb = Block(type: 'image', localPath: picked.path);
+    _blocks.insert(index + 1, nb);
+    _ctrls[nb] = TextEditingController();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _showImageMenu(int index) async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.camera_alt),
+              title: const Text('拍照'),
+              onTap: () => Navigator.pop(ctx, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library),
+              title: const Text('从相册选择'),
+              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (source != null) await _pickImageAfter(index, source);
   }
 
   Future<void> _save() async {
     final title = _titleCtrl.text.trim();
-    final body = _bodyCtrl.text.trim();
-    final hasImage = _blocks.any((b) => b.isImage);
+    final kept = <Block>[];
+    final bodySb = StringBuffer();
+    for (final b in _blocks) {
+      if (b.isImage) {
+        final localOk = b.localPath.isNotEmpty && File(b.localPath).existsSync();
+        if (localOk || b.key.isNotEmpty) kept.add(b);
+      } else {
+        final t = _ctrl(b).text.trim();
+        b.text = t;
+        if (t.isNotEmpty) {
+          kept.add(b);
+          if (bodySb.length > 0) bodySb.write('\n');
+          bodySb.write(t);
+        }
+      }
+    }
+    final body = bodySb.toString();
+    final hasImage = kept.any((b) => b.isImage);
     if (title.isEmpty && body.isEmpty && !hasImage) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('写点内容再保存')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('写点内容再保存')));
+      }
       return;
     }
-    // 正文框拆成文字块，已选的图片块保留在后。
-    final imageBlocks = _blocks.where((b) => b.isImage).toList();
-    final textBlocks = body
-        .split('\n')
-        .where((t) => t.trim().isNotEmpty)
-        .map((t) => Block(type: 'text', text: t))
-        .toList();
-    final blocks = <Block>[...textBlocks, ...imageBlocks];
+    var finalTitle = title;
+    if (finalTitle.isEmpty) {
+      finalTitle = body.length > 20 ? body.substring(0, 20) : body;
+    }
 
     if (_editing) {
       final m = widget.memo!;
-      m.title = title;
+      m.title = finalTitle;
       m.body = body;
-      m.blocks = blocks;
+      m.content = body;
+      m.blocks = kept;
       m.updatedAt = DateTime.now().millisecondsSinceEpoch;
       await NoteDatabase.instance.updateMemo(m);
       MemoUploader.upload(m.id);
@@ -492,14 +539,94 @@ class _MemoEditPageState extends State<MemoEditPage> {
 
     final m = Memo();
     m.remoteId = const Uuid().v4();
-    m.title = title;
+    m.title = finalTitle;
     m.body = body;
-    m.blocks = blocks;
+    m.content = body;
+    m.blocks = kept;
     m.createdAt = DateTime.now().millisecondsSinceEpoch;
     m.updatedAt = m.createdAt;
     await NoteDatabase.instance.insertMemo(m);
     MemoUploader.upload(m.id);
     if (mounted) Navigator.pop(context);
+  }
+
+  Widget _textBlock(Block b, int i) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _ctrl(b),
+              minLines: 2,
+              maxLines: null,
+              onChanged: (v) => b.text = v,
+              decoration: const InputDecoration(hintText: '这段文字内容'),
+            ),
+          ),
+          IconButton(
+            onPressed: () => _removeAt(i),
+            icon: const Icon(Icons.delete_outline, color: Colors.grey),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _imageBlock(Block b, int i) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: CachedImage(block: b, height: 120, width: double.infinity),
+          ),
+          TextField(
+            controller: _ctrl(b),
+            minLines: 1,
+            maxLines: 2,
+            onChanged: (v) => b.text = v,
+            decoration: const InputDecoration(hintText: '给这张图加一句说明（可选）'),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: () => _removeAt(i),
+              icon: const Icon(Icons.delete_outline, color: Colors.red),
+              label: const Text('删除这张图', style: TextStyle(color: Colors.red)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _insertRow(int i) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: () => _addTextAfter(i),
+              icon: const Icon(Icons.edit, size: 18),
+              label: const Text('＋ 插文字'),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: () => _showImageMenu(i),
+              icon: const Icon(Icons.image_outlined, size: 18),
+              label: const Text('＋ 插图片'),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -519,61 +646,10 @@ class _MemoEditPageState extends State<MemoEditPage> {
             decoration: const InputDecoration(labelText: '标题'),
           ),
           const SizedBox(height: 12),
-          TextField(
-            controller: _bodyCtrl,
-            minLines: 4,
-            maxLines: null,
-            decoration: const InputDecoration(labelText: '正文'),
-          ),
-          if (_blocks.any((b) => b.isImage)) ...[
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: _blocks
-                  .where((b) => b.isImage)
-                  .map((b) => ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: b.localPath.isNotEmpty && File(b.localPath).existsSync()
-                            ? Image.file(File(b.localPath), width: 90, height: 90, fit: BoxFit.cover)
-                            : Container(width: 90, height: 90, color: Colors.grey[200]),
-                      ))
-                  .toList(),
-            ),
+          for (var i = 0; i < _blocks.length; i++) ...[
+            _blocks[i].isImage ? _imageBlock(_blocks[i], i) : _textBlock(_blocks[i], i),
+            _insertRow(i),
           ],
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: () {
-              showModalBottomSheet<void>(
-                context: context,
-                builder: (ctx) => SafeArea(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ListTile(
-                        leading: const Icon(Icons.camera_alt),
-                        title: const Text('拍照'),
-                        onTap: () {
-                          Navigator.pop(ctx);
-                          _pickImage(ImageSource.camera);
-                        },
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.photo_library),
-                        title: const Text('从相册选择'),
-                        onTap: () {
-                          Navigator.pop(ctx);
-                          _pickImage(ImageSource.gallery);
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-            icon: const Icon(Icons.image_outlined),
-            label: const Text('插图片'),
-          ),
         ],
       ),
     );

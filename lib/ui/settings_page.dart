@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../cloud/llm_client.dart';
 import '../core/app_log.dart';
+import '../core/cloud_sync.dart';
 import '../core/password_gate.dart';
 import '../core/prefs.dart';
+import '../core/settings_backup.dart';
 import '../core/share_helper.dart';
 import 'common.dart';
 
@@ -32,6 +34,10 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _hasPassword = false;
   bool _hasRecoveryCode = false;
 
+  bool _autoBackupEnabled = false;
+  bool _backupBusy = false;
+  String _backupMsg = '';
+
   String _llmStatus = '还没填写模型接口和密钥。';
   bool _llmTesting = false;
   String _logText = '';
@@ -39,6 +45,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   static const _navItems = [
     ('qiniu', '七牛上传'),
+    ('backup', '云端备份'),
     ('types', '笔记类型'),
     ('people', '常用人员'),
     ('locations', '位置信息'),
@@ -66,6 +73,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _llmPrompt.text = await Prefs.llmPrompt();
     _hasPassword = await Prefs.hasPassword();
     _hasRecoveryCode = await Prefs.hasRecoveryCode();
+    _autoBackupEnabled = await Prefs.autoBackupEnabled();
     if (!mounted) return;
     setState(() => _loaded = true);
     if (_section == 'log') _refreshLog();
@@ -78,6 +86,61 @@ class _SettingsPageState extends State<SettingsPage> {
     await Prefs.saveKeys(_ak.text, _sk.text);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('七牛设置已保存')));
+    }
+  }
+
+  // ===== 云端备份 / 恢复 =====
+
+  Future<void> _toggleAutoBackup(bool v) async {
+    await Prefs.setAutoBackupEnabled(v);
+    setState(() => _autoBackupEnabled = v);
+    if (v) await SettingsBackup.autoBackupIfNeeded();
+  }
+
+  Future<void> _backupNow() async {
+    setState(() {
+      _backupBusy = true;
+      _backupMsg = '正在备份…';
+    });
+    try {
+      final msg = await SettingsBackup.backupSettings();
+      if (mounted) setState(() => _backupMsg = msg);
+    } catch (e) {
+      if (mounted) setState(() => _backupMsg = '备份失败：$e');
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
+  Future<void> _restoreNow() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('从云端恢复'),
+        content: const Text('恢复会用云端备份的设置覆盖本机的七牛信息、人员、类型、位置、密码锁和模型配置，换手机时用。确认继续？'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('继续')),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+
+    setState(() {
+      _backupBusy = true;
+      _backupMsg = '正在恢复…';
+    });
+    try {
+      final msg = await SettingsBackup.restoreSettings();
+      _domain.text = await Prefs.domain();
+      _bucket.text = await Prefs.bucket();
+      _host.text = await Prefs.uploadHost();
+      await CloudSync.sync();
+      if (mounted) setState(() => _backupMsg = msg);
+    } catch (e) {
+      if (mounted) setState(() => _backupMsg = '恢复失败：$e');
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
     }
   }
 
@@ -367,6 +430,8 @@ class _SettingsPageState extends State<SettingsPage> {
     switch (_section) {
       case 'qiniu':
         return _qiniuSection();
+      case 'backup':
+        return _backupSection();
       case 'types':
         return _cardSection('笔记类型',
             hint: '这里保存的类型，写笔记时会直接出现在类型选择里。',
@@ -454,6 +519,71 @@ class _SettingsPageState extends State<SettingsPage> {
                 child: const Text('保存七牛设置', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _backupSection() {
+    return Card(
+      elevation: 1,
+      margin: const EdgeInsets.only(bottom: 14),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('云端备份', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text('把七牛信息、常用人员、类型、位置、密码锁和模型配置备份到七牛；换手机或重装后，填同一对七牛 AK/SK，再点“从云端恢复”就能拿回来。笔记和备忘正文会在进首页时自动同步。',
+                  style: TextStyle(fontSize: 12, color: kTextSub)),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('自动备份设置', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                      const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: Text('每 30 分钟把设置静默备份到七牛', style: TextStyle(fontSize: 12, color: kTextSub)),
+                      ),
+                    ],
+                  ),
+                ),
+                Switch(
+                  value: _autoBackupEnabled,
+                  onChanged: _backupBusy ? null : _toggleAutoBackup,
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: _backupBusy ? null : _backupNow,
+                    child: const Text('立即备份设置'),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: _backupBusy ? null : _restoreNow,
+                    child: const Text('从云端恢复'),
+                  ),
+                ),
+              ],
+            ),
+            if (_backupMsg.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(_backupMsg, style: const TextStyle(fontSize: 12, color: kTextMain)),
+              ),
           ],
         ),
       ),

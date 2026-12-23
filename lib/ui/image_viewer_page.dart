@@ -1,9 +1,7 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
-import '../cloud/qiniu_client.dart';
 import '../models/block.dart';
+import 'common.dart';
 
 /// 全屏大图查看器：左右滑动切换、双指缩放、底部缩略图条。对齐安卓 ImageViewerDialog。
 class ImageViewerPage extends StatefulWidget {
@@ -77,33 +75,11 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   }
 
   Widget _buildMainImage(Block b) {
-    final hasFile = b.localPath.isNotEmpty && File(b.localPath).existsSync();
-    ImageProvider? provider;
-    if (hasFile) {
-      provider = FileImage(File(b.localPath));
-    }
     return InteractiveViewer(
       minScale: 1.0,
       maxScale: 4.0,
       child: Center(
-        child: provider != null
-            ? Image(image: provider, fit: BoxFit.contain)
-            : b.key.isNotEmpty
-                ? FutureBuilder<String>(
-                    future: QiniuClient.publicUrl(b.key),
-                    builder: (_, snap) {
-                      if (!snap.hasData) {
-                        return const Center(child: CircularProgressIndicator(color: Colors.white));
-                      }
-                      return Image.network(
-                        snap.data!,
-                        fit: BoxFit.contain,
-                        errorBuilder: (_, __, ___) => const Text('照片加载失败',
-                            style: TextStyle(color: Colors.white70)),
-                      );
-                    },
-                  )
-                : const Text('暂无照片', style: TextStyle(color: Colors.white70)),
+        child: CachedImage(block: b, fit: BoxFit.contain, emptyHint: '暂无照片'),
       ),
     );
   }
@@ -144,27 +120,11 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   }
 
   Widget _thumbImage(Block b) {
-    final hasFile = b.localPath.isNotEmpty && File(b.localPath).existsSync();
-    if (hasFile) {
-      return Image.file(File(b.localPath), width: 52, height: 52, fit: BoxFit.cover);
-    }
-    if (b.key.isNotEmpty) {
-      return FutureBuilder<String>(
-        future: QiniuClient.publicUrl(b.key),
-        builder: (_, snap) {
-          if (!snap.hasData) {
-            return Container(color: Colors.grey[800]);
-          }
-          return Image.network(
-            snap.data!,
-            width: 52,
-            height: 52,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => Container(color: Colors.grey[800]),
-          );
-        },
-      );
-    }
-    return Container(color: Colors.grey[800]);
+    return CachedImage(
+      block: b,
+      width: 52,
+      height: 52,
+      fit: BoxFit.cover,
+    );
   }
 }
