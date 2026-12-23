@@ -12,6 +12,7 @@ import '../models/block.dart';
 import '../models/note.dart';
 import 'common.dart';
 import 'edit_note_page.dart';
+import 'image_viewer_page.dart';
 
 /// 笔记详情查看。
 class DetailNotePage extends StatefulWidget {
@@ -238,6 +239,19 @@ class _DetailNotePageState extends State<DetailNotePage> {
     );
   }
 
+  void _openViewer(Block b) {
+    final n = _note;
+    if (n == null) return;
+    final imgs = n.blocks.where((x) => x.isImage).toList();
+    final idx = imgs.indexOf(b);
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ImageViewerPage(blocks: imgs, startIndex: idx < 0 ? 0 : idx),
+      ),
+    );
+  }
+
   Widget _imageBlock(Block b) {
     final hasFile = b.localPath.isNotEmpty && File(b.localPath).existsSync();
     Widget thumb;
@@ -292,7 +306,10 @@ class _DetailNotePageState extends State<DetailNotePage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ClipRRect(borderRadius: BorderRadius.circular(8), child: thumb),
+          GestureDetector(
+            onTap: () => _openViewer(b),
+            child: ClipRRect(borderRadius: BorderRadius.circular(8), child: thumb),
+          ),
           if (b.text.trim().isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 4),

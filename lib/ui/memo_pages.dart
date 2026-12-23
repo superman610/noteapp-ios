@@ -5,9 +5,11 @@ import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
 
 import '../cloud/qiniu_client.dart';
+import '../core/share_helper.dart';
 import '../db/note_database.dart';
 import '../models/block.dart';
 import '../models/memo.dart';
+import 'image_viewer_page.dart';
 
 /// 备忘列表。
 class MemoListPage extends StatefulWidget {
@@ -20,11 +22,18 @@ class MemoListPage extends StatefulWidget {
 class _MemoListPageState extends State<MemoListPage> {
   List<Memo> _memos = [];
   bool _loading = true;
+  final _searchCtrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -36,32 +45,78 @@ class _MemoListPageState extends State<MemoListPage> {
     });
   }
 
+  List<Memo> get _filtered {
+    final k = _searchCtrl.text.trim().toLowerCase();
+    if (k.isEmpty) return _memos;
+    return _memos.where((m) {
+      final text = [
+        m.title,
+        m.body,
+        ...m.blocks.map((b) => b.text),
+      ].join(' ').toLowerCase();
+      return text.contains(k);
+    }).toList();
+  }
+
+  Future<void> _openEdit([Memo? m]) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => MemoEditPage(memo: m)),
+    );
+    _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('备忘录')),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: _memos.isEmpty
-                  ? ListView(children: const [Center(child: Padding(padding: EdgeInsets.all(32), child: Text('还没有备忘')))])
-                  : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 90),
-                      itemCount: _memos.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 10),
-                      itemBuilder: (_, i) => _card(_memos[i]),
-                    ),
+      appBar: AppBar(
+        title: const Text('备忘录'),
+        actions: [
+          IconButton(tooltip: '刷新', onPressed: _load, icon: const Icon(Icons.refresh)),
+        ],
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+            child: TextField(
+              controller: _searchCtrl,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                hintText: '搜索备忘标题和内容',
+                prefixIcon: Icon(Icons.search),
+              ),
             ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () async {
-          await Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => const MemoEditPage()),
-          );
-          _load();
-        },
-        child: const Icon(Icons.add),
+          ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : RefreshIndicator(
+                    onRefresh: _load,
+                    child: _filtered.isEmpty
+                        ? ListView(children: const [Center(child: Padding(padding: EdgeInsets.all(32), child: Text('还没有备忘')))])
+                        : ListView.separated(
+                            padding: const EdgeInsets.fromLTRB(12, 10, 12, 20),
+                            itemCount: _filtered.length,
+                            separatorBuilder: (_, __) => const SizedBox(height: 10),
+                            itemBuilder: (_, i) => _card(_filtered[i]),
+                          ),
+                  ),
+          ),
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 16),
+          child: SizedBox(
+            height: 50,
+            child: FilledButton(
+              onPressed: () => _openEdit(),
+              child: const Text('＋ 新建备忘', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -99,13 +154,7 @@ class _MemoListPageState extends State<MemoListPage> {
         },
         trailing: IconButton(
           icon: const Icon(Icons.edit_outlined),
-          onPressed: () async {
-            await Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => MemoEditPage(memo: m)),
-            );
-            _load();
-          },
+          onPressed: () => _openEdit(m),
         ),
       ),
     );
@@ -138,6 +187,19 @@ class _MemoDetailPageState extends State<MemoDetailPage> {
       _memo = m;
       _loading = false;
     });
+  }
+
+  void _openViewer(Block b) {
+    final m = _memo;
+    if (m == null) return;
+    final imgs = m.blocks.where((x) => x.isImage).toList();
+    final idx = imgs.indexOf(b);
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ImageViewerPage(blocks: imgs, startIndex: idx < 0 ? 0 : idx),
+      ),
+    );
   }
 
   Widget _memoImage(Block b) {
@@ -178,8 +240,64 @@ class _MemoDetailPageState extends State<MemoDetailPage> {
     }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
-      child: ClipRRect(borderRadius: BorderRadius.circular(8), child: thumb),
+      child: GestureDetector(
+        onTap: () => _openViewer(b),
+        child: ClipRRect(borderRadius: BorderRadius.circular(8), child: thumb),
+      ),
     );
+  }
+
+  Future<void> _shareTextMemo() async {
+    final m = _memo;
+    if (m == null) return;
+    final text = _memoText(m);
+    if (text.trim().isEmpty) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('这条备忘没有可分享的文字')));
+      return;
+    }
+    await ShareHelper.shareText(text, subject: m.title);
+  }
+
+  Future<void> _deleteMemo() async {
+    final m = _memo;
+    if (m == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除这条备忘？'),
+        content: const Text('删掉后只在手机本地清除。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('删除', style: TextStyle(color: Colors.red))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await NoteDatabase.instance.deleteMemo(m.id);
+    if (mounted) Navigator.pop(context);
+  }
+
+  Future<void> _openEdit() async {
+    final m = _memo;
+    if (m == null) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => MemoEditPage(memo: m)),
+    );
+    _load();
+  }
+
+  static String _memoText(Memo m) {
+    final sb = StringBuffer();
+    if (m.title.trim().isNotEmpty) sb.write(m.title.trim());
+    for (final b in m.blocks) {
+      if (!b.isImage && b.text.trim().isNotEmpty) {
+        if (sb.length > 0) sb.write('\n');
+        sb.write(b.text.trim());
+      }
+    }
+    if (sb.isEmpty) sb.write(m.body);
+    return sb.toString();
   }
 
   @override
@@ -190,9 +308,24 @@ class _MemoDetailPageState extends State<MemoDetailPage> {
       return Scaffold(appBar: AppBar(title: const Text('备忘')), body: const Center(child: Text('备忘不存在')));
     }
     return Scaffold(
-      appBar: AppBar(title: const Text('备忘详情')),
+      appBar: AppBar(
+        title: const Text('备忘详情'),
+        actions: [
+          IconButton(tooltip: '分享', onPressed: _shareTextMemo, icon: const Icon(Icons.share_outlined)),
+          PopupMenuButton<String>(
+            onSelected: (v) {
+              if (v == 'edit') _openEdit();
+              if (v == 'delete') _deleteMemo();
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'edit', child: Text('编辑')),
+              const PopupMenuItem(value: 'delete', child: Text('删除', style: TextStyle(color: Colors.red))),
+            ],
+          ),
+        ],
+      ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 60),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
         children: [
           Text(m.title.trim().isEmpty ? '（无标题）' : m.title,
               style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
@@ -206,6 +339,19 @@ class _MemoDetailPageState extends State<MemoDetailPage> {
           if (m.blocks.isEmpty && m.content.trim().isNotEmpty)
             Text(m.content, style: const TextStyle(fontSize: 15, height: 1.5)),
         ],
+      ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 16),
+          child: SizedBox(
+            height: 50,
+            child: FilledButton(
+              onPressed: _openEdit,
+              child: const Text('编辑这条备忘', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            ),
+          ),
+        ),
       ),
     );
   }

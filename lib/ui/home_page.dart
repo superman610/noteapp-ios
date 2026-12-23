@@ -230,6 +230,11 @@ class _HomePageState extends State<HomePage> {
       title: const Text('工作笔记'),
       actions: [
         IconButton(
+          tooltip: '刷新',
+          onPressed: _load,
+          icon: const Icon(Icons.refresh),
+        ),
+        IconButton(
           tooltip: '搜索',
           onPressed: () => Navigator.push(
             context,
@@ -396,7 +401,7 @@ class _HomePageState extends State<HomePage> {
             children: [
               _bottomItem(
                 icon: Icons.star_border,
-                label: '重点',
+                label: '重点标记',
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute(builder: (_) => const StarPage()),
@@ -408,7 +413,7 @@ class _HomePageState extends State<HomePage> {
               ),
               _bottomItem(
                 icon: Icons.description_outlined,
-                label: '备忘',
+                label: '备忘录',
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute(builder: (_) => const MemoListPage()),

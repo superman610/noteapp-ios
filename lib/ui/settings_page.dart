@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../cloud/llm_client.dart';
+import '../core/app_log.dart';
 import '../core/password_gate.dart';
 import '../core/prefs.dart';
+import '../core/share_helper.dart';
+import 'common.dart';
 
-/// 设置页：七牛凭证、名单管理、模型配置、备份开关。
+/// 设置页：左侧菜单切换，右侧分区内容，对齐安卓端 SettingsActivity。
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
 
@@ -12,6 +16,8 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  String _section = 'qiniu';
+
   final _domain = TextEditingController();
   final _bucket = TextEditingController();
   final _host = TextEditingController();
@@ -21,10 +27,26 @@ class _SettingsPageState extends State<SettingsPage> {
   final _llmModel = TextEditingController();
   final _llmKey = TextEditingController();
   final _llmPrompt = TextEditingController();
-  bool _autoBackup = false;
+
   bool _loaded = false;
   bool _hasPassword = false;
   bool _hasRecoveryCode = false;
+
+  String _llmStatus = '还没填写模型接口和密钥。';
+  bool _llmTesting = false;
+  String _logText = '';
+  bool _logLoading = false;
+
+  static const _navItems = [
+    ('qiniu', '七牛上传'),
+    ('types', '笔记类型'),
+    ('people', '常用人员'),
+    ('locations', '位置信息'),
+    ('log', '运行日志'),
+    ('security', '安全密码'),
+    ('llm', '标题模型'),
+    ('about', '关于'),
+  ];
 
   @override
   void initState() {
@@ -42,12 +64,14 @@ class _SettingsPageState extends State<SettingsPage> {
     _llmModel.text = await Prefs.llmModel();
     _llmKey.text = await Prefs.llmKey();
     _llmPrompt.text = await Prefs.llmPrompt();
-    _autoBackup = await Prefs.autoBackupEnabled();
     _hasPassword = await Prefs.hasPassword();
     _hasRecoveryCode = await Prefs.hasRecoveryCode();
     if (!mounted) return;
     setState(() => _loaded = true);
+    if (_section == 'log') _refreshLog();
   }
+
+  // ===== 七牛 =====
 
   Future<void> _saveQiniu() async {
     await Prefs.save(_domain.text, _bucket.text, _host.text);
@@ -57,12 +81,59 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  // ===== 模型 =====
+
   Future<void> _saveLlm() async {
     await Prefs.saveLlm(_llmBase.text, _llmModel.text, _llmKey.text, _llmPrompt.text);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('模型设置已保存')));
     }
   }
+
+  Future<void> _testLlm() async {
+    setState(() {
+      _llmTesting = true;
+      _llmStatus = '正在连接…';
+    });
+    try {
+      final reply = await LlmClient.testConnection(_llmBase.text, _llmModel.text, _llmKey.text);
+      if (mounted) setState(() => _llmStatus = '连接成功：$reply');
+    } catch (e) {
+      if (mounted) setState(() => _llmStatus = '连接失败：$e');
+    } finally {
+      if (mounted) setState(() => _llmTesting = false);
+    }
+  }
+
+  // ===== 日志 =====
+
+  Future<void> _refreshLog() async {
+    setState(() => _logLoading = true);
+    final text = await AppLog.instance.readText();
+    if (!mounted) return;
+    setState(() {
+      _logText = text;
+      _logLoading = false;
+    });
+  }
+
+  Future<void> _shareLog() async {
+    if (_logText.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('还没有日志可分享')));
+      return;
+    }
+    await ShareHelper.shareText(_logText, subject: '工作笔记运行日志');
+  }
+
+  Future<void> _clearLog() async {
+    await AppLog.instance.clear();
+    await _refreshLog();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('日志已清空')));
+    }
+  }
+
+  // ===== 安全密码 =====
 
   Future<bool> _verifyCurrent() async {
     final ctrl = TextEditingController();
@@ -214,85 +285,114 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (!_loaded) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
     return Scaffold(
-      appBar: AppBar(title: const Text('设置')),
-      body: !_loaded
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 60),
-              children: [
-                _section('七牛上传', [
-                  _field(_domain, '域名'),
-                  _field(_bucket, '存储空间名'),
-                  _field(_host, '上传地址'),
-                  _field(_ak, 'AccessKey'),
-                  _field(_sk, 'SecretKey'),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: OutlinedButton(onPressed: _saveQiniu, child: const Text('保存七牛')),
-                  ),
-                ]),
-                _section('标题模型', [
-                  _field(_llmBase, '接口地址'),
-                  _field(_llmModel, '模型名'),
-                  _field(_llmKey, '接口密钥'),
-                  _field(_llmPrompt, '提示词（可留空）', maxLines: 3),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: OutlinedButton(onPressed: _saveLlm, child: const Text('保存模型')),
-                  ),
-                ]),
-                _section('人员名单', [
-                  _ListEditor(load: Prefs.people, save: Prefs.savePeople, hint: '加人员'),
-                ]),
-                _section('类型名单', [
-                  _ListEditor(load: Prefs.types, save: Prefs.saveTypes, hint: '加类型'),
-                ]),
-                _section('位置名单', [
-                  _ListEditor(load: Prefs.locations, save: Prefs.saveLocations, hint: '加位置关键词'),
-                ]),
-                _section('安全密码', [
-                  ListTile(
-                    title: const Text('操作密码'),
-                    subtitle: Text(_hasPassword ? '已开启' : '未开启：删除、修改笔记前不需要密码'),
-                  ),
-                  if (_hasPassword) ...[
-                    ListTile(
-                      title: const Text('找回码'),
-                      subtitle: Text(_hasRecoveryCode ? '已生成，请务必保存' : '未生成'),
-                    ),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      children: [
-                        OutlinedButton(onPressed: _changePassword, child: const Text('修改密码')),
-                        OutlinedButton(onPressed: _regenRecoveryCode, child: const Text('重新生成找回码')),
-                        OutlinedButton(onPressed: _clearPassword, child: const Text('清除密码')),
-                      ],
-                    ),
-                  ] else
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: OutlinedButton(onPressed: _setupPassword, child: const Text('设置密码')),
-                    ),
-                ]),
-                _section('其他', [
-                  SwitchListTile(
-                    title: const Text('自动备份到云端'),
-                    subtitle: const Text('保存后后台上传（同步流程待接入）'),
-                    value: _autoBackup,
-                    onChanged: (v) async {
-                      await Prefs.setAutoBackupEnabled(v);
-                      setState(() => _autoBackup = v);
-                    },
-                  ),
-                ]),
-              ],
+      body: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildNav(),
+          Expanded(
+            child: Container(
+              color: kPageBackground,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(14),
+                child: _buildSection(),
+              ),
             ),
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _section(String title, List<Widget> children) {
+  Widget _buildNav() {
+    return Container(
+      width: 118,
+      color: const Color(0xFFF2F3F5),
+      padding: const EdgeInsets.all(8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(8, 10, 8, 10),
+            child: Text('设置', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: kTextMain)),
+          ),
+          for (final (id, label) in _navItems) _navButton(id, label),
+          const Spacer(),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(8, 0, 8, 8),
+            child: Text('工作笔记', style: TextStyle(fontSize: 11, color: kTextSub)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _navButton(String id, String label) {
+    final active = _section == id;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Material(
+        color: active ? Colors.white : Colors.transparent,
+        borderRadius: BorderRadius.circular(6),
+        child: InkWell(
+          onTap: () {
+            setState(() => _section = id);
+            if (id == 'log') _refreshLog();
+          },
+          child: Container(
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            alignment: Alignment.centerLeft,
+            decoration: active
+                ? BoxDecoration(borderRadius: BorderRadius.circular(6), border: Border.all(color: kPrimaryBlue, width: 1))
+                : null,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 14,
+                color: active ? kPrimaryBlue : kTextMain,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSection() {
+    switch (_section) {
+      case 'qiniu':
+        return _qiniuSection();
+      case 'types':
+        return _cardSection('笔记类型',
+            hint: '这里保存的类型，写笔记时会直接出现在类型选择里。',
+            child: const _ListEditor(load: Prefs.types, save: Prefs.saveTypes, hint: '输入类型名称，例如：巡检、报修'));
+      case 'people':
+        return _cardSection('常用人员',
+            hint: '这里保存的人，写笔记时可以直接勾选。临时人员可以在笔记编辑页临时添加。',
+            child: const _ListEditor(load: Prefs.people, save: Prefs.savePeople, hint: '输入人员姓名'));
+      case 'locations':
+        return _cardSection('位置信息',
+            hint: '这里只填关键字和区域名（如百家店、车位、幼儿园、公区），房号车位号不用录。',
+            child: const _ListEditor(load: Prefs.locations, save: Prefs.saveLocations, hint: '例如：百家店、车位、幼儿园、公区'));
+      case 'log':
+        return _logSection();
+      case 'security':
+        return _securitySection();
+      case 'llm':
+        return _llmSection();
+      case 'about':
+        return _aboutSection();
+      default:
+        return const SizedBox.shrink();
+    }
+  }
+
+  Widget _cardSection(String title, {String? hint, required Widget child}) {
     return Card(
       elevation: 1,
       margin: const EdgeInsets.only(bottom: 14),
@@ -301,22 +401,276 @@ class _SettingsPageState extends State<SettingsPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+            Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
+            if (hint != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(hint, style: const TextStyle(fontSize: 12, color: kTextSub)),
+              ),
             const SizedBox(height: 10),
-            ...children,
+            child,
           ],
         ),
       ),
     );
   }
 
-  Widget _field(TextEditingController c, String label, {int maxLines = 1}) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: TextField(
-        controller: c,
-        maxLines: maxLines,
-        decoration: InputDecoration(labelText: label),
+  Widget _qiniuSection() {
+    return Card(
+      elevation: 1,
+      margin: const EdgeInsets.only(bottom: 14),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('七牛上传设置', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
+            const SizedBox(height: 12),
+            _label('访问域名'),
+            _field(_domain, '如 https://www.cckdn.cn/qn'),
+            const SizedBox(height: 12),
+            _label('七牛空间名'),
+            _field(_bucket, '存储空间名'),
+            const SizedBox(height: 12),
+            _label('上传地址'),
+            _field(_host, '默认 https://up-z1.qiniup.com，一般不用改'),
+            const SizedBox(height: 16),
+            _label('七牛 AccessKey / SecretKey（必填）'),
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text('只使用手机直连七牛，AK/SK 只保存在这台手机里，不要把安装包或手机借给别人。',
+                  style: TextStyle(fontSize: 12, color: kTextSub)),
+            ),
+            const SizedBox(height: 8),
+            _field(_ak, '七牛 AccessKey'),
+            const SizedBox(height: 8),
+            _field(_sk, '七牛 SecretKey', obscure: true),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: FilledButton(
+                onPressed: _saveQiniu,
+                child: const Text('保存七牛设置', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _logSection() {
+    return Card(
+      elevation: 1,
+      margin: const EdgeInsets.only(bottom: 14),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('运行日志', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text('这里记录上传、云端恢复、分享、保存和报错。日志只保存在这台手机上；出问题时可以点“分享日志”发给维护人员。',
+                  style: TextStyle(fontSize: 12, color: kTextSub)),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(onPressed: _refreshLog, child: const Text('刷新')),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: FilledButton(onPressed: _shareLog, child: const Text('分享日志')),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: _clearLog,
+                    child: const Text('清空', style: TextStyle(color: Colors.red)),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              height: 380,
+              padding: const EdgeInsets.all(10),
+              color: Colors.white,
+              decoration: BoxDecoration(border: Border.all(color: const Color(0xFFE5E6EB)), borderRadius: BorderRadius.circular(8)),
+              child: _logLoading
+                  ? const Center(child: CircularProgressIndicator())
+                  : SingleChildScrollView(
+                      child: SelectableText(_logText, style: const TextStyle(fontSize: 11, fontFamily: 'monospace', color: kTextMain)),
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _securitySection() {
+    return Card(
+      elevation: 1,
+      margin: const EdgeInsets.only(bottom: 14),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('安全密码', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text('设置密码后，删除或修改笔记前都要先输入密码，防止误删、误改。设置密码时会生成一组 8 位找回码，忘记密码时可以用它重置。',
+                  style: TextStyle(fontSize: 12, color: kTextSub)),
+            ),
+            const SizedBox(height: 10),
+            Text(_hasPassword ? '已开启密码保护' : '还没设置密码。',
+                style: const TextStyle(fontSize: 13, color: kTextSub)),
+            const SizedBox(height: 12),
+            if (!_hasPassword) ...[
+              const Text('设置密码（至少 4 位）', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: FilledButton(onPressed: _setupPassword, child: const Text('设置密码', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold))),
+              ),
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text('点“设置密码”后会弹出找回码，只显示这一次，请抄下来或截图保存。',
+                    style: TextStyle(fontSize: 12, color: kTextSub)),
+              ),
+            ] else ...[
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  OutlinedButton(onPressed: _changePassword, child: const Text('修改密码')),
+                  OutlinedButton(onPressed: _regenRecoveryCode, child: const Text('生成找回码')),
+                  OutlinedButton(
+                    onPressed: _clearPassword,
+                    child: const Text('关闭密码保护', style: TextStyle(color: Colors.red)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(_hasRecoveryCode ? '找回码已生成，请务必保存。' : '还没有找回码，建议现在生成。',
+                  style: const TextStyle(fontSize: 12, color: kTextSub)),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _llmSection() {
+    return Card(
+      elevation: 1,
+      margin: const EdgeInsets.only(bottom: 14),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('标题提炼模型', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text('填写兼容 OpenAI 接口的模型地址、模型名和密钥后，写笔记时会自动把正文提炼成短事项放进标题；接口失败或没填时，自动用本地规则裁剪标题。',
+                  style: TextStyle(fontSize: 12, color: kTextSub)),
+            ),
+            const SizedBox(height: 12),
+            _label('接口地址'),
+            _field(_llmBase, 'https://api.deepseek.com'),
+            const SizedBox(height: 12),
+            _label('模型名'),
+            _field(_llmModel, 'deepseek-chat'),
+            const SizedBox(height: 12),
+            _label('密钥'),
+            _field(_llmKey, 'sk- 开头的密钥', obscure: true),
+            const SizedBox(height: 12),
+            _label('提炼提示词（可留空）'),
+            _field(_llmPrompt, '留空用内置提示词', maxLines: 4),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: FilledButton(onPressed: _saveLlm, child: const Text('保存模型设置', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold))),
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              height: 44,
+              child: OutlinedButton(
+                onPressed: _llmTesting ? null : _testLlm,
+                child: Text(_llmTesting ? '连接中…' : '测试连接'),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(_llmStatus, style: const TextStyle(fontSize: 12, color: kTextSub)),
+            const SizedBox(height: 12),
+            const Text('每次提炼只发这一条笔记的正文，不发送其他笔记；接口走网络，没网或接口报错时标题退回本地规则。',
+                style: TextStyle(fontSize: 12, color: kTextSub)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _aboutSection() {
+    return Card(
+      elevation: 1,
+      margin: const EdgeInsets.only(bottom: 14),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Container(
+              width: 72,
+              height: 72,
+              decoration: BoxDecoration(color: kPrimaryBlue, borderRadius: BorderRadius.circular(16)),
+              child: const Center(child: Text('笔', style: TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.bold))),
+            ),
+            const SizedBox(height: 12),
+            const Text('工作笔记', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: kTextMain)),
+            const SizedBox(height: 6),
+            const Text('版本 1.8.76+96', style: TextStyle(fontSize: 13, color: kTextSub)),
+            const SizedBox(height: 20),
+            const Divider(color: Color(0xFFE5E6EB)),
+            const SizedBox(height: 16),
+            const Text('用于巡检、报修、现场记录和图文分享的个人工作笔记工具。支持照片混排、七牛云直传、照片分享和运行日志。',
+                style: TextStyle(fontSize: 14, color: kTextMain, height: 1.6)),
+            const SizedBox(height: 18),
+            const Text('云码酷 CCKDN 出品', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: kPrimaryBlue)),
+            const SizedBox(height: 6),
+            const Text('Copyright © 2026 云码酷 CCKDN. 保留所有权利。', style: TextStyle(fontSize: 12, color: kTextSub)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _label(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Text(text, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: kTextMain)),
+      );
+
+  Widget _field(TextEditingController c, String hint, {bool obscure = false, int maxLines = 1}) {
+    return TextField(
+      controller: c,
+      obscureText: obscure,
+      maxLines: obscure ? 1 : maxLines,
+      decoration: InputDecoration(
+        hintText: hint,
+        filled: true,
+        fillColor: Colors.white,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+        contentPadding: const EdgeInsets.all(12),
       ),
     );
   }

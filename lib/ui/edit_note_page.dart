@@ -117,34 +117,6 @@ class _EditNotePageState extends State<EditNotePage> {
     _scheduleDraftSave();
   }
 
-  void _showImageSourceSheet() {
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.camera_alt),
-              title: const Text('拍照'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _pickImage(ImageSource.camera);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_library),
-              title: const Text('从相册选择'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _pickImage(ImageSource.gallery);
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
   Future<void> _loadOptions() async {
     final types = await Prefs.types();
     final people = await Prefs.people();
@@ -312,9 +284,6 @@ class _EditNotePageState extends State<EditNotePage> {
     return Scaffold(
       appBar: AppBar(
         title: Text(_editing ? '编辑笔记' : '新建笔记'),
-        actions: [
-          TextButton(onPressed: _save, child: const Text('保存', style: TextStyle(color: Colors.white))),
-        ],
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 120),
@@ -323,7 +292,7 @@ class _EditNotePageState extends State<EditNotePage> {
             label: '标题',
             child: TextField(
               controller: _titleCtrl,
-              decoration: const InputDecoration(hintText: '日期 + 位置 + 事件，可手改'),
+              decoration: const InputDecoration(hintText: '标题自动由日期、位置和正文事项组成，可手动改'),
               onChanged: (_) => _scheduleDraftSave(),
             ),
           ),
@@ -336,49 +305,60 @@ class _EditNotePageState extends State<EditNotePage> {
                 _refreshTitle();
                 _scheduleDraftSave();
               },
-              decoration: const InputDecoration(hintText: '例如：1-2-1801'),
+              decoration: const InputDecoration(hintText: '例如：4-2-2102'),
             ),
           ),
-          Row(
-            children: [
-              Expanded(
-                child: _field(
-                  label: '类型',
-                  child: DropdownButtonFormField<String>(
-                    value: _typeOptions.contains(_type) ? _type : null,
-                    items: _typeOptions
-                        .map((t) => DropdownMenuItem(value: t, child: Text(t)))
-                        .toList(),
-                    onChanged: (v) => setState(() {
-                      _type = v ?? _type;
-                      _scheduleDraftSave();
-                    }),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _field(
-                  label: '日期时间',
-                  child: Row(
-                    children: [
-                      TextButton(
-                        onPressed: _pickDate,
-                        child: Text('${_two(_eventTime.month)}.${_two(_eventTime.day)}'),
-                      ),
-                      TextButton(
-                        onPressed: _pickTime,
-                        child: Text('${_two(_eventTime.hour)}:${_two(_eventTime.minute)}'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
+          _field(
+            label: '类型',
+            child: DropdownButtonFormField<String>(
+              value: _typeOptions.contains(_type) ? _type : null,
+              items: _typeOptions
+                  .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                  .toList(),
+              onChanged: (v) => setState(() {
+                _type = v ?? _type;
+                _scheduleDraftSave();
+              }),
+            ),
           ),
           _field(label: '人员', child: _buildPeople()),
+          _field(
+            label: '日期和时间',
+            child: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: _pickDate,
+                    child: Text('${_two(_eventTime.month)}.${_two(_eventTime.day)}'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: _pickTime,
+                    child: Text('${_two(_eventTime.hour)}:${_two(_eventTime.minute)}'),
+                  ),
+                ),
+              ],
+            ),
+          ),
           _field(label: '正文和附图', child: _buildBlocks()),
+          const Text('可以先写一段说明，再插入照片；照片下面也能单独写介绍。',
+              style: TextStyle(fontSize: 12, color: Colors.grey)),
         ],
+      ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 16),
+          child: SizedBox(
+            height: 50,
+            child: FilledButton(
+              onPressed: _save,
+              child: const Text('保存并上传', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -454,24 +434,36 @@ class _EditNotePageState extends State<EditNotePage> {
         const SizedBox(height: 8),
         Row(
           children: [
-            OutlinedButton.icon(
-              onPressed: () {
-                final nb = Block(type: 'text', text: '');
-                setState(() {
-                  _blocks.add(nb);
-                  _ctrls[nb] = TextEditingController();
-                });
-                _refreshTitle();
-                _scheduleDraftSave();
-              },
-              icon: const Icon(Icons.edit),
-              label: const Text('加文字'),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () {
+                  final nb = Block(type: 'text', text: '');
+                  setState(() {
+                    _blocks.add(nb);
+                    _ctrls[nb] = TextEditingController();
+                  });
+                  _refreshTitle();
+                  _scheduleDraftSave();
+                },
+                icon: const Icon(Icons.edit),
+                label: const Text('加文字'),
+              ),
             ),
-            const SizedBox(width: 10),
-            OutlinedButton.icon(
-              onPressed: _showImageSourceSheet,
-              icon: const Icon(Icons.image_outlined),
-              label: const Text('插图片'),
+            const SizedBox(width: 5),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => _pickImage(ImageSource.camera),
+                icon: const Icon(Icons.camera_alt),
+                label: const Text('拍照附图'),
+              ),
+            ),
+            const SizedBox(width: 5),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => _pickImage(ImageSource.gallery),
+                icon: const Icon(Icons.photo_library),
+                label: const Text('相册附图'),
+              ),
             ),
           ],
         ),
