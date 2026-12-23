@@ -1,6 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
 
+import '../cloud/qiniu_client.dart';
 import '../db/note_database.dart';
 import '../models/block.dart';
 import '../models/memo.dart';
@@ -136,6 +140,48 @@ class _MemoDetailPageState extends State<MemoDetailPage> {
     });
   }
 
+  Widget _memoImage(Block b) {
+    final hasFile = b.localPath.isNotEmpty && File(b.localPath).existsSync();
+    Widget thumb;
+    if (hasFile) {
+      thumb = Image.file(File(b.localPath),
+          height: 140, width: double.infinity, fit: BoxFit.cover);
+    } else if (b.key.isNotEmpty) {
+      thumb = FutureBuilder<String>(
+        future: QiniuClient.publicUrl(b.key),
+        builder: (_, snap) {
+          if (!snap.hasData) {
+            return Container(
+                height: 140,
+                color: Colors.grey[200],
+                child: const Center(child: CircularProgressIndicator()));
+          }
+          return Image.network(
+            snap.data!,
+            height: 140,
+            width: double.infinity,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => Container(
+                height: 140,
+                color: Colors.grey[200],
+                child: Center(
+                    child: Text('照片加载失败',
+                        style: TextStyle(color: Colors.grey[600])))),
+          );
+        },
+      );
+    } else {
+      thumb = Container(
+          height: 140,
+          color: Colors.grey[200],
+          child: const Center(child: Text('暂无照片', style: TextStyle(color: Colors.grey))));
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: ClipRRect(borderRadius: BorderRadius.circular(8), child: thumb),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) return const Scaffold(body: Center(child: CircularProgressIndicator()));
@@ -152,12 +198,7 @@ class _MemoDetailPageState extends State<MemoDetailPage> {
               style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
           const SizedBox(height: 16),
           ...m.blocks.map((b) => b.isImage
-              ? Container(
-                  margin: const EdgeInsets.symmetric(vertical: 8),
-                  height: 140,
-                  decoration: BoxDecoration(color: Colors.grey[200], borderRadius: BorderRadius.circular(8)),
-                  child: const Center(child: Text('云端照片待接入', style: TextStyle(color: Colors.grey))),
-                )
+              ? _memoImage(b)
               : Padding(
                   padding: const EdgeInsets.symmetric(vertical: 6),
                   child: Text(b.text, style: const TextStyle(fontSize: 15, height: 1.5)),
@@ -197,15 +238,30 @@ class _MemoEditPageState extends State<MemoEditPage> {
     );
   }
 
+  Future<void> _pickImage(ImageSource source) async {
+    final picked = await ImagePicker().pickImage(source: source, imageQuality: 85);
+    if (picked == null) return;
+    setState(() {
+      _blocks.add(Block(type: 'image', localPath: picked.path));
+    });
+  }
+
   Future<void> _save() async {
     final title = _titleCtrl.text.trim();
     final body = _bodyCtrl.text.trim();
-    if (title.isEmpty && body.isEmpty) {
+    final hasImage = _blocks.any((b) => b.isImage);
+    if (title.isEmpty && body.isEmpty && !hasImage) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('写点内容再保存')));
       return;
     }
-    final textBlocks = body.split('\n').map((t) => Block(type: 'text', text: t)).toList();
-    final blocks = <Block>[...textBlocks];
+    // 正文框拆成文字块，已选的图片块保留在后。
+    final imageBlocks = _blocks.where((b) => b.isImage).toList();
+    final textBlocks = body
+        .split('\n')
+        .where((t) => t.trim().isNotEmpty)
+        .map((t) => Block(type: 'text', text: t))
+        .toList();
+    final blocks = <Block>[...textBlocks, ...imageBlocks];
 
     if (_editing) {
       final m = widget.memo!;
@@ -251,6 +307,55 @@ class _MemoEditPageState extends State<MemoEditPage> {
             minLines: 4,
             maxLines: null,
             decoration: const InputDecoration(labelText: '正文'),
+          ),
+          if (_blocks.any((b) => b.isImage)) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: _blocks
+                  .where((b) => b.isImage)
+                  .map((b) => ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: b.localPath.isNotEmpty && File(b.localPath).existsSync()
+                            ? Image.file(File(b.localPath), width: 90, height: 90, fit: BoxFit.cover)
+                            : Container(width: 90, height: 90, color: Colors.grey[200]),
+                      ))
+                  .toList(),
+            ),
+          ],
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () {
+              showModalBottomSheet<void>(
+                context: context,
+                builder: (ctx) => SafeArea(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.camera_alt),
+                        title: const Text('拍照'),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _pickImage(ImageSource.camera);
+                        },
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.photo_library),
+                        title: const Text('从相册选择'),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _pickImage(ImageSource.gallery);
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+            icon: const Icon(Icons.image_outlined),
+            label: const Text('插图片'),
           ),
         ],
       ),

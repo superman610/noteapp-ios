@@ -2,6 +2,11 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../cloud/qiniu_client.dart';
+import '../core/cloud_delete.dart';
+import '../core/note_uploader.dart';
+import '../core/password_gate.dart';
+import '../core/share_helper.dart';
 import '../db/note_database.dart';
 import '../models/block.dart';
 import '../models/note.dart';
@@ -45,6 +50,109 @@ class _DetailNotePageState extends State<DetailNotePage> {
     setState(() {});
   }
 
+  Future<void> _retryUpload() async {
+    final n = _note;
+    if (n == null) return;
+    NoteUploader.upload(n.id, onDone: (_) => _load(), onError: (m) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+    });
+    _load();
+  }
+
+  Future<void> _deleteNote() async {
+    final n = _note;
+    if (n == null) return;
+    final passed = await PasswordGate.require(context, message: '删除笔记前，请先输入密码。');
+    if (!passed) return;
+
+    String? scope = 'local';
+    if (n.status == 2) {
+      scope = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('删除这条笔记？'),
+          content: const Text('可以只删手机本地记录，也可以把七牛上的文字、网页和照片一起删掉。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, 'local'), child: const Text('只删本地')),
+            TextButton(onPressed: () => Navigator.pop(ctx, 'cloud'), child: const Text('连同云端一起删')),
+            TextButton(onPressed: () => Navigator.pop(ctx, null), child: const Text('取消')),
+          ],
+        ),
+      );
+    } else {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('删除这条笔记？'),
+          content: const Text('这条还没上传云端，删掉后只在手机本地清除。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('删除')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    if (scope == null) return;
+
+    if (scope == 'cloud') {
+      try {
+        await CloudDelete.deleteNote(n);
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('云端删除部分失败：$e')));
+      }
+    }
+    await NoteDatabase.instance.delete(n.id);
+    if (mounted) Navigator.pop(context);
+  }
+
+  Future<void> _shareNote() async {
+    final n = _note;
+    if (n == null) return;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.text_snippet_outlined),
+              title: const Text('分享文字'),
+              onTap: () => Navigator.pop(ctx, 'text'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.link),
+              title: const Text('生成网页链接'),
+              onTap: () => Navigator.pop(ctx, 'html'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.image_outlined),
+              title: const Text('分享照片'),
+              onTap: () => Navigator.pop(ctx, 'photos'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (action == null || !mounted) return;
+    if (action == 'text') {
+      await ShareHelper.shareText(ShareHelper.composeText([n]), subject: n.title);
+    } else if (action == 'html') {
+      try {
+        final url = await ShareHelper.uploadMergeHtml([n]);
+        if (mounted) await ShareHelper.shareText('${n.title}\n$url', subject: n.title);
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('生成网页失败：$e')));
+      }
+    } else if (action == 'photos') {
+      try {
+        await ShareHelper.shareLocalPhotos([n]);
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -79,6 +187,18 @@ class _DetailNotePageState extends State<DetailNotePage> {
               _load();
             },
             icon: const Icon(Icons.edit),
+          ),
+          PopupMenuButton<String>(
+            onSelected: (v) {
+              if (v == 'retry') _retryUpload();
+              if (v == 'share') _shareNote();
+              if (v == 'delete') _deleteNote();
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'retry', child: Text('重新上传')),
+              const PopupMenuItem(value: 'share', child: Text('分享')),
+              const PopupMenuItem(value: 'delete', child: Text('删除', style: TextStyle(color: Colors.red))),
+            ],
           ),
         ],
       ),
@@ -120,35 +240,59 @@ class _DetailNotePageState extends State<DetailNotePage> {
 
   Widget _imageBlock(Block b) {
     final hasFile = b.localPath.isNotEmpty && File(b.localPath).existsSync();
+    Widget thumb;
+    if (hasFile) {
+      thumb = Image.file(
+        File(b.localPath),
+        height: 160,
+        width: double.infinity,
+        fit: BoxFit.cover,
+      );
+    } else if (b.key.isNotEmpty) {
+      thumb = FutureBuilder<String>(
+        future: QiniuClient.publicUrl(b.key),
+        builder: (_, snap) {
+          if (!snap.hasData) {
+            return Container(
+              height: 160,
+              width: double.infinity,
+              color: Colors.grey[200],
+              child: const Center(child: CircularProgressIndicator()),
+            );
+          }
+          return Image.network(
+            snap.data!,
+            height: 160,
+            width: double.infinity,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => Container(
+              height: 160,
+              width: double.infinity,
+              decoration: BoxDecoration(color: Colors.grey[200], borderRadius: BorderRadius.circular(8)),
+              child: Center(child: Text('照片加载失败', style: TextStyle(color: Colors.grey[600], fontSize: 13))),
+            ),
+          );
+        },
+      );
+    } else {
+      thumb = Container(
+        height: 160,
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: Colors.grey[200],
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Center(
+          child: Text('暂无照片', style: TextStyle(color: Colors.grey[600], fontSize: 13)),
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: hasFile
-                ? Image.file(
-                    File(b.localPath),
-                    height: 160,
-                    width: double.infinity,
-                    fit: BoxFit.cover,
-                  )
-                : Container(
-                    height: 160,
-                    width: double.infinity,
-                    decoration: BoxDecoration(
-                      color: Colors.grey[200],
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Center(
-                      child: Text(
-                        b.key.isNotEmpty ? '云端照片（待接入懒加载）' : '暂无照片',
-                        style: TextStyle(color: Colors.grey[600], fontSize: 13),
-                      ),
-                    ),
-                  ),
-          ),
+          ClipRRect(borderRadius: BorderRadius.circular(8), child: thumb),
           if (b.text.trim().isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 4),

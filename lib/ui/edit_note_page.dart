@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
 
 import '../core/draft_store.dart';
 import '../core/location_resolver.dart';
+import '../core/note_uploader.dart';
 import '../core/prefs.dart';
 import '../db/note_database.dart';
 import '../models/block.dart';
@@ -104,6 +106,44 @@ class _EditNotePageState extends State<EditNotePage> {
     final draft = _collectDraft();
     if (!DraftStore.hasContent(draft)) return;
     _draftId = await DraftStore.save(draft);
+  }
+
+  Future<void> _pickImage(ImageSource source) async {
+    final picked = await ImagePicker().pickImage(source: source, imageQuality: 85);
+    if (picked == null) return;
+    setState(() {
+      _blocks.add(Block(type: 'image', localPath: picked.path));
+    });
+    _scheduleDraftSave();
+  }
+
+  void _showImageSourceSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.camera_alt),
+              title: const Text('拍照'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _pickImage(ImageSource.camera);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library),
+              title: const Text('从相册选择'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _pickImage(ImageSource.gallery);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
   }
   Future<void> _loadOptions() async {
     final types = await Prefs.types();
@@ -226,6 +266,7 @@ class _EditNotePageState extends State<EditNotePage> {
       note.lastError = '';
       note.updatedAt = DateTime.now().millisecondsSinceEpoch;
       await NoteDatabase.instance.update(note);
+      NoteUploader.upload(note.id, oldDayPath: note.oldDayPath);
       if (mounted) Navigator.pop(context);
       return;
     }
@@ -249,6 +290,7 @@ class _EditNotePageState extends State<EditNotePage> {
       await DraftStore.delete(_draftId!);
       _draftId = null;
     }
+    NoteUploader.upload(note.id, oldDayPath: note.oldDayPath);
     if (mounted) Navigator.pop(context);
   }
 
@@ -427,11 +469,7 @@ class _EditNotePageState extends State<EditNotePage> {
             ),
             const SizedBox(width: 10),
             OutlinedButton.icon(
-              onPressed: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('拍照 / 相册选图待接入')),
-                );
-              },
+              onPressed: _showImageSourceSheet,
               icon: const Icon(Icons.image_outlined),
               label: const Text('插图片'),
             ),
@@ -504,8 +542,7 @@ class _EditNotePageState extends State<EditNotePage> {
                   ),
           ),
           const SizedBox(height: 4),
-          Text(b.key.isEmpty ? '图片' : '图片：${b.key}',
-              style: TextStyle(fontSize: 11, color: Colors.grey[600])),
+          Text('现场照片', style: TextStyle(fontSize: 11, color: Colors.grey[600])),
           Align(
             alignment: Alignment.centerRight,
             child: IconButton(

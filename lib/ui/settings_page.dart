@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/password_gate.dart';
 import '../core/prefs.dart';
 
 /// 设置页：七牛凭证、名单管理、模型配置、备份开关。
@@ -22,6 +23,8 @@ class _SettingsPageState extends State<SettingsPage> {
   final _llmPrompt = TextEditingController();
   bool _autoBackup = false;
   bool _loaded = false;
+  bool _hasPassword = false;
+  bool _hasRecoveryCode = false;
 
   @override
   void initState() {
@@ -40,6 +43,8 @@ class _SettingsPageState extends State<SettingsPage> {
     _llmKey.text = await Prefs.llmKey();
     _llmPrompt.text = await Prefs.llmPrompt();
     _autoBackup = await Prefs.autoBackupEnabled();
+    _hasPassword = await Prefs.hasPassword();
+    _hasRecoveryCode = await Prefs.hasRecoveryCode();
     if (!mounted) return;
     setState(() => _loaded = true);
   }
@@ -57,6 +62,154 @@ class _SettingsPageState extends State<SettingsPage> {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('模型设置已保存')));
     }
+  }
+
+  Future<bool> _verifyCurrent() async {
+    final ctrl = TextEditingController();
+    final error = ValueNotifier<String?>(null);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('验证当前密码'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: ctrl,
+              obscureText: true,
+              autofocus: true,
+              decoration: const InputDecoration(hintText: '请输入当前密码'),
+            ),
+            ValueListenableBuilder<String?>(
+              valueListenable: error,
+              builder: (_, e, __) => e == null
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(e, style: const TextStyle(color: Colors.red, fontSize: 12)),
+                    ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          TextButton(
+            onPressed: () async {
+              if (await Prefs.verifyPassword(ctrl.text)) {
+                Navigator.pop(ctx, true);
+              } else {
+                error.value = '密码不正确';
+                ctrl.clear();
+              }
+            },
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  Future<String?> _twoPasswordDialog(String title) async {
+    final first = TextEditingController();
+    final second = TextEditingController();
+    final error = ValueNotifier<String?>(null);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: first,
+              obscureText: true,
+              autofocus: true,
+              decoration: const InputDecoration(hintText: '输入密码（至少 4 位）'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: second,
+              obscureText: true,
+              decoration: const InputDecoration(hintText: '再输入一次'),
+            ),
+            ValueListenableBuilder<String?>(
+              valueListenable: error,
+              builder: (_, e, __) => e == null
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(e, style: const TextStyle(color: Colors.red, fontSize: 12)),
+                    ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          TextButton(
+            onPressed: () {
+              final f = first.text;
+              if (f.length < 4) {
+                error.value = '密码至少要 4 位';
+                return;
+              }
+              if (f.length > 32) {
+                error.value = '密码最长 32 位';
+                return;
+              }
+              if (f != second.text) {
+                error.value = '两次输入的密码不一致';
+                return;
+              }
+              Navigator.pop(ctx, true);
+            },
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) return first.text;
+    return null;
+  }
+
+  Future<void> _setupPassword() async {
+    final pwd = await _twoPasswordDialog('设置操作密码');
+    if (pwd == null) return;
+    await Prefs.setPassword(pwd);
+    final code = await Prefs.generateRecoveryCode();
+    if (mounted) await PasswordGate.showRecoveryCodeDialog(context, code);
+    if (mounted) setState(() {
+      _hasPassword = true;
+      _hasRecoveryCode = true;
+    });
+  }
+
+  Future<void> _changePassword() async {
+    if (!await _verifyCurrent()) return;
+    final pwd = await _twoPasswordDialog('修改操作密码');
+    if (pwd == null) return;
+    await Prefs.setPassword(pwd);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('密码已修改')));
+    }
+  }
+
+  Future<void> _clearPassword() async {
+    if (!await _verifyCurrent()) return;
+    await Prefs.clearPassword();
+    if (mounted) setState(() {
+      _hasPassword = false;
+      _hasRecoveryCode = false;
+    });
+  }
+
+  Future<void> _regenRecoveryCode() async {
+    if (!await _verifyCurrent()) return;
+    final code = await Prefs.generateRecoveryCode();
+    if (mounted) await PasswordGate.showRecoveryCodeDialog(context, code);
+    if (mounted) setState(() => _hasRecoveryCode = true);
   }
 
   @override
@@ -97,6 +250,31 @@ class _SettingsPageState extends State<SettingsPage> {
                 ]),
                 _section('位置名单', [
                   _ListEditor(load: Prefs.locations, save: Prefs.saveLocations, hint: '加位置关键词'),
+                ]),
+                _section('安全密码', [
+                  ListTile(
+                    title: const Text('操作密码'),
+                    subtitle: Text(_hasPassword ? '已开启' : '未开启：删除、修改笔记前不需要密码'),
+                  ),
+                  if (_hasPassword) ...[
+                    ListTile(
+                      title: const Text('找回码'),
+                      subtitle: Text(_hasRecoveryCode ? '已生成，请务必保存' : '未生成'),
+                    ),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: [
+                        OutlinedButton(onPressed: _changePassword, child: const Text('修改密码')),
+                        OutlinedButton(onPressed: _regenRecoveryCode, child: const Text('重新生成找回码')),
+                        OutlinedButton(onPressed: _clearPassword, child: const Text('清除密码')),
+                      ],
+                    ),
+                  ] else
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: OutlinedButton(onPressed: _setupPassword, child: const Text('设置密码')),
+                    ),
                 ]),
                 _section('其他', [
                   SwitchListTile(

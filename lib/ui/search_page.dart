@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../core/cloud_delete.dart';
+import '../core/password_gate.dart';
 import '../core/prefs.dart';
+import '../core/share_helper.dart';
 import '../db/note_database.dart';
 import '../models/note.dart';
 import 'common.dart';
@@ -181,29 +184,101 @@ class _SearchPageState extends State<SearchPage> {
   Future<void> _confirmDeleteSelected() async {
     final notes = _selectedNotes;
     if (notes.isEmpty) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('删除选中的 ${notes.length} 条笔记？'),
-        content: const Text('本轮先只删手机本地记录；七牛上的文字、网页和照片暂不动。'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('删除')),
-        ],
-      ),
-    );
-    if (ok != true) return;
+    final passed = await PasswordGate.require(context, message: '删除笔记前，请先输入密码。');
+    if (!passed) return;
+
+    final hasCloud = notes.any((n) => n.status == 2);
+    String? scope = 'local';
+    if (hasCloud) {
+      scope = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('删除选中的 ${notes.length} 条笔记？'),
+          content: const Text('可以只删手机本地记录，也可以把七牛上的文字、网页和照片一起删掉。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, 'local'), child: const Text('只删本地')),
+            TextButton(onPressed: () => Navigator.pop(ctx, 'cloud'), child: const Text('连同云端一起删')),
+            TextButton(onPressed: () => Navigator.pop(ctx, null), child: const Text('取消')),
+          ],
+        ),
+      );
+    } else {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('删除选中的 ${notes.length} 条笔记？'),
+          content: const Text('这些还没上传云端，删掉后只在手机本地清除。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('删除')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    if (scope == null) return;
+
     for (final n in notes) {
+      if (scope == 'cloud') {
+        try {
+          await CloudDelete.deleteNote(n);
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('云端删除部分失败：$e')));
+          }
+        }
+      }
       await NoteDatabase.instance.delete(n.id);
     }
     _exitMulti();
     _load();
   }
 
-  void _showSharePlaceholder() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('批量分享待接入')),
+  Future<void> _shareSelected() async {
+    final notes = _selectedNotes;
+    if (notes.isEmpty) return;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.text_snippet_outlined),
+              title: const Text('分享文字'),
+              onTap: () => Navigator.pop(ctx, 'text'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.link),
+              title: const Text('合并成网页链接'),
+              onTap: () => Navigator.pop(ctx, 'html'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.image_outlined),
+              title: const Text('打包分享照片'),
+              onTap: () => Navigator.pop(ctx, 'photos'),
+            ),
+          ],
+        ),
+      ),
     );
+    if (action == null || !mounted) return;
+    if (action == 'text') {
+      await ShareHelper.shareText(ShareHelper.composeText(notes), subject: '工作笔记');
+    } else if (action == 'html') {
+      try {
+        final url = await ShareHelper.uploadMergeHtml(notes);
+        if (mounted) await ShareHelper.shareText('工作笔记汇总（${notes.length} 条）\n$url', subject: '工作笔记汇总');
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('生成网页失败：$e')));
+      }
+    } else if (action == 'photos') {
+      try {
+        await ShareHelper.shareLocalPhotos(notes);
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
   }
 
   @override
@@ -423,16 +498,16 @@ class _SearchPageState extends State<SearchPage> {
             children: [
               Expanded(
                 child: TextButton.icon(
-                  onPressed: _selected.isEmpty ? null : _showSharePlaceholder,
-                  icon: const Icon(Icons.share_outlined),
-                  label: const Text('分享'),
+                  onPressed: _selected.isEmpty ? null : _shareSelected,
+                  icon: const Icon(Icons.share_outlined, color: kPrimaryBlue),
+                  label: const Text('分享', style: TextStyle(color: kPrimaryBlue)),
                 ),
               ),
               Expanded(
                 child: TextButton.icon(
                   onPressed: _selected.isEmpty ? null : _confirmDeleteSelected,
                   icon: const Icon(Icons.delete_outline, color: Colors.red),
-                  label: const Text('删本地', style: TextStyle(color: Colors.red)),
+                  label: const Text('删除', style: TextStyle(color: Colors.red)),
                 ),
               ),
             ],
