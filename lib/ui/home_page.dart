@@ -4,6 +4,7 @@ import '../db/note_database.dart';
 import '../models/note.dart';
 import 'common.dart';
 import 'detail_note_page.dart';
+import 'draft_page.dart';
 import 'edit_note_page.dart';
 import 'memo_pages.dart';
 import 'search_page.dart';
@@ -191,8 +192,9 @@ class _HomePageState extends State<HomePage> {
               title: const Text('草稿箱'),
               onTap: () {
                 Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('草稿箱待接入')),
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const DraftPage()),
                 );
               },
             ),

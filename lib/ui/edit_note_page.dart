@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/draft_store.dart';
 import '../core/location_resolver.dart';
 import '../core/prefs.dart';
 import '../db/note_database.dart';
@@ -12,7 +14,8 @@ import '../models/note.dart';
 /// 新建 / 编辑笔记。
 class EditNotePage extends StatefulWidget {
   final Note? note;
-  const EditNotePage({super.key, this.note});
+  final String? draftId;
+  const EditNotePage({super.key, this.note, this.draftId});
 
   @override
   State<EditNotePage> createState() => _EditNotePageState();
@@ -30,6 +33,10 @@ class _EditNotePageState extends State<EditNotePage> {
   final TextEditingController _tempPerson = TextEditingController();
   List<String> _locationPool = [];
   final Map<Block, TextEditingController> _ctrls = {};
+
+  String? _draftId;
+  bool _saved = false;
+  Timer? _draftTimer;
 
   bool get _editing => widget.note != null;
 
@@ -50,8 +57,54 @@ class _EditNotePageState extends State<EditNotePage> {
       if (!b.isImage) _ctrls[b] = TextEditingController(text: b.text);
     }
     _loadOptions();
+    _loadDraft();
   }
 
+  Future<void> _loadDraft() async {
+    final id = widget.draftId;
+    if (id == null || id.trim().isEmpty) return;
+    final draft = await DraftStore.load(id);
+    if (draft == null || !mounted) return;
+    _draftId = draft.draftId;
+    _titleCtrl.text = draft.title;
+    _locationCtrl.text = draft.location;
+    _locationTouched = draft.location.trim().isNotEmpty;
+    _eventTime = DateTime.fromMillisecondsSinceEpoch(draft.eventTime);
+    _type = draft.type;
+    _people = Set<String>.from(draft.people);
+    _blocks = draft.blocks.map((b) => b.copy()).toList();
+    if (_blocks.isEmpty) _blocks = [Block(type: 'text', text: '')];
+    _ctrls.clear();
+    for (final b in _blocks) {
+      if (!b.isImage) _ctrls[b] = TextEditingController(text: b.text);
+    }
+    setState(() {});
+  }
+
+  Draft _collectDraft() {
+    final d = Draft();
+    d.draftId = _draftId ?? '';
+    d.title = _titleCtrl.text.trim();
+    d.location = _locationCtrl.text.trim();
+    d.type = _type;
+    d.eventTime = _eventTime.millisecondsSinceEpoch;
+    d.people = _people.toList();
+    d.blocks = _blocks.map((b) => b.copy()).toList();
+    return d;
+  }
+
+  void _scheduleDraftSave() {
+    if (_editing) return;
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 800), _saveDraftNow);
+  }
+
+  Future<void> _saveDraftNow() async {
+    if (_editing || _saved) return;
+    final draft = _collectDraft();
+    if (!DraftStore.hasContent(draft)) return;
+    _draftId = await DraftStore.save(draft);
+  }
   Future<void> _loadOptions() async {
     final types = await Prefs.types();
     final people = await Prefs.people();
@@ -112,6 +165,7 @@ class _EditNotePageState extends State<EditNotePage> {
       _eventTime = DateTime(d.year, d.month, d.day, _eventTime.hour, _eventTime.minute);
     });
     _refreshTitle();
+    _scheduleDraftSave();
   }
 
   Future<void> _pickTime() async {
@@ -125,6 +179,7 @@ class _EditNotePageState extends State<EditNotePage> {
           t.hour, t.minute);
     });
     _refreshTitle();
+    _scheduleDraftSave();
   }
 
   String _mergedBody() {
@@ -188,11 +243,19 @@ class _EditNotePageState extends State<EditNotePage> {
     note.createdAt = DateTime.now().millisecondsSinceEpoch;
     note.updatedAt = note.createdAt;
     await NoteDatabase.instance.insert(note);
+    _saved = true;
+    _draftTimer?.cancel();
+    if (_draftId != null) {
+      await DraftStore.delete(_draftId!);
+      _draftId = null;
+    }
     if (mounted) Navigator.pop(context);
   }
 
   @override
   void dispose() {
+    _draftTimer?.cancel();
+    if (!_editing && !_saved) _saveDraftNow();
     _titleCtrl.dispose();
     _locationCtrl.dispose();
     _tempPerson.dispose();
@@ -219,7 +282,7 @@ class _EditNotePageState extends State<EditNotePage> {
             child: TextField(
               controller: _titleCtrl,
               decoration: const InputDecoration(hintText: '日期 + 位置 + 事件，可手改'),
-              onChanged: (_) {},
+              onChanged: (_) => _scheduleDraftSave(),
             ),
           ),
           _field(
@@ -229,6 +292,7 @@ class _EditNotePageState extends State<EditNotePage> {
               onChanged: (v) {
                 _locationTouched = true;
                 _refreshTitle();
+                _scheduleDraftSave();
               },
               decoration: const InputDecoration(hintText: '例如：1-2-1801'),
             ),
@@ -243,7 +307,10 @@ class _EditNotePageState extends State<EditNotePage> {
                     items: _typeOptions
                         .map((t) => DropdownMenuItem(value: t, child: Text(t)))
                         .toList(),
-                    onChanged: (v) => setState(() => _type = v ?? _type),
+                    onChanged: (v) => setState(() {
+                      _type = v ?? _type;
+                      _scheduleDraftSave();
+                    }),
                   ),
                 ),
               ),
@@ -305,6 +372,7 @@ class _EditNotePageState extends State<EditNotePage> {
                     } else {
                       _people.remove(p);
                     }
+                    _scheduleDraftSave();
                   }),
                 ),
                 Text(p),
@@ -321,6 +389,7 @@ class _EditNotePageState extends State<EditNotePage> {
               setState(() {
                 _people.add(t);
                 _peoplePool.add(t);
+                _scheduleDraftSave();
               });
               _tempPerson.clear();
             },
@@ -351,6 +420,7 @@ class _EditNotePageState extends State<EditNotePage> {
                   _ctrls[nb] = TextEditingController();
                 });
                 _refreshTitle();
+                _scheduleDraftSave();
               },
               icon: const Icon(Icons.edit),
               label: const Text('加文字'),
@@ -386,6 +456,7 @@ class _EditNotePageState extends State<EditNotePage> {
                 b.text = v;
                 _autoFillLocation();
                 _refreshTitle();
+                _scheduleDraftSave();
               },
               decoration: const InputDecoration(hintText: '这段文字内容'),
             ),
@@ -397,6 +468,7 @@ class _EditNotePageState extends State<EditNotePage> {
                 _ctrls.remove(removed);
               }
               _refreshTitle();
+              _scheduleDraftSave();
             }),
             icon: const Icon(Icons.delete_outline, color: Colors.grey),
           ),
