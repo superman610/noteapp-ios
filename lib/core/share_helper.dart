@@ -4,6 +4,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../cloud/html_builder.dart';
 import '../cloud/qiniu_client.dart';
+import '../models/memo.dart';
 import '../models/note.dart';
 
 /// 系统分享：纯文字、合并网页链接、本地照片。
@@ -65,6 +66,46 @@ class ShareHelper {
     }
     if (files.isEmpty) throw Exception('没有可分享的本地照片');
     await Share.shareXFiles(files, subject: '工作笔记照片');
+    return files.length;
+  }
+
+  /// 一条备忘的纯文字内容。
+  static String composeMemoText(Memo m) {
+    final sb = StringBuffer();
+    if (m.title.trim().isNotEmpty) sb.write(m.title.trim());
+    for (final b in m.blocks) {
+      if (b.isImage) continue;
+      final t = b.text.trim();
+      if (t.isEmpty) continue;
+      if (sb.length > 0) sb.write('\n');
+      sb.write(t);
+    }
+    if (sb.isEmpty) sb.write(m.body.trim().isEmpty ? m.content.trim() : m.body.trim());
+    return sb.toString();
+  }
+
+  /// 一条备忘生成网页上传七牛，返回可分享的网页链接。
+  static Future<String> uploadMemoHtml(Memo m) async {
+    final html = await HtmlBuilder.buildMemo(m);
+    final key = QiniuClient.memoHtmlKey(m);
+    final token = await QiniuClient.fetchToken(key);
+    await QiniuClient.uploadText(html, key, token);
+    return QiniuClient.publicUrl(key);
+  }
+
+  /// 收集一条备忘本地还在的照片，交给系统分享。
+  static Future<int> shareMemoPhotos(Memo m) async {
+    final files = <XFile>[];
+    for (final b in m.blocks) {
+      if (!b.isImage) continue;
+      final path = b.localPath;
+      if (path.isEmpty) continue;
+      final file = File(path);
+      if (!file.existsSync()) continue;
+      files.add(XFile(path));
+    }
+    if (files.isEmpty) throw Exception('没有可分享的本地照片');
+    await Share.shareXFiles(files, subject: '备忘照片');
     return files.length;
   }
 }

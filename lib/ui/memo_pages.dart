@@ -5,6 +5,9 @@ import 'package:image_picker/image_picker.dart';
 import 'package:uuid/uuid.dart';
 
 import '../cloud/qiniu_client.dart';
+import '../core/cloud_delete.dart';
+import '../core/memo_uploader.dart';
+import '../core/password_gate.dart';
 import '../core/share_helper.dart';
 import '../db/note_database.dart';
 import '../models/block.dart';
@@ -43,6 +46,7 @@ class _MemoListPageState extends State<MemoListPage> {
       _memos = m;
       _loading = false;
     });
+    MemoUploader.retryPending();
   }
 
   List<Memo> get _filtered {
@@ -247,32 +251,106 @@ class _MemoDetailPageState extends State<MemoDetailPage> {
     );
   }
 
-  Future<void> _shareTextMemo() async {
+  Future<void> _shareMemo() async {
     final m = _memo;
     if (m == null) return;
-    final text = _memoText(m);
-    if (text.trim().isEmpty) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('这条备忘没有可分享的文字')));
-      return;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.text_snippet_outlined),
+              title: const Text('分享文字'),
+              onTap: () => Navigator.pop(ctx, 'text'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.link),
+              title: const Text('生成网页链接'),
+              onTap: () => Navigator.pop(ctx, 'html'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.image_outlined),
+              title: const Text('分享照片'),
+              onTap: () => Navigator.pop(ctx, 'photos'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (action == null || !mounted) return;
+
+    if (action == 'text') {
+      final text = ShareHelper.composeMemoText(m);
+      if (text.trim().isEmpty) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('这条备忘没有可分享的文字')));
+        return;
+      }
+      await ShareHelper.shareText(text, subject: m.title);
+    } else if (action == 'html') {
+      try {
+        final url = await ShareHelper.uploadMemoHtml(m);
+        if (mounted) await ShareHelper.shareText('${m.title}\n$url', subject: m.title);
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('生成网页失败：$e')));
+      }
+    } else if (action == 'photos') {
+      try {
+        await ShareHelper.shareMemoPhotos(m);
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
     }
-    await ShareHelper.shareText(text, subject: m.title);
+  }
+
+  Future<void> _retryUpload() async {
+    final m = _memo;
+    if (m == null) return;
+    MemoUploader.upload(m.id, onDone: (_) => _load(), onError: (msg) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    });
   }
 
   Future<void> _deleteMemo() async {
     final m = _memo;
     if (m == null) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('删除这条备忘？'),
-        content: const Text('删掉后只在手机本地清除。'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('删除', style: TextStyle(color: Colors.red))),
-        ],
-      ),
-    );
-    if (ok != true) return;
+    final passed = await PasswordGate.require(context, message: '删除备忘前，请先输入密码。');
+    if (!passed) return;
+
+    String? scope = 'local';
+    if (m.status == 2) {
+      scope = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('删除这条备忘？'),
+          content: const Text('可以只删手机本地记录，也可以把七牛上的备忘一起删掉。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, 'local'), child: const Text('只删本地')),
+            TextButton(onPressed: () => Navigator.pop(ctx, 'cloud'), child: const Text('连同云端一起删')),
+            TextButton(onPressed: () => Navigator.pop(ctx, null), child: const Text('取消')),
+          ],
+        ),
+      );
+    } else {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('删除这条备忘？'),
+          content: const Text('这条还没上传云端，删掉后只在手机本地清除。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('删除', style: TextStyle(color: Colors.red))),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    if (scope == null) return;
+
+    if (scope == 'cloud') {
+      await CloudDelete.deleteMemo(m);
+    }
     await NoteDatabase.instance.deleteMemo(m.id);
     if (mounted) Navigator.pop(context);
   }
@@ -287,19 +365,6 @@ class _MemoDetailPageState extends State<MemoDetailPage> {
     _load();
   }
 
-  static String _memoText(Memo m) {
-    final sb = StringBuffer();
-    if (m.title.trim().isNotEmpty) sb.write(m.title.trim());
-    for (final b in m.blocks) {
-      if (!b.isImage && b.text.trim().isNotEmpty) {
-        if (sb.length > 0) sb.write('\n');
-        sb.write(b.text.trim());
-      }
-    }
-    if (sb.isEmpty) sb.write(m.body);
-    return sb.toString();
-  }
-
   @override
   Widget build(BuildContext context) {
     if (_loading) return const Scaffold(body: Center(child: CircularProgressIndicator()));
@@ -311,14 +376,16 @@ class _MemoDetailPageState extends State<MemoDetailPage> {
       appBar: AppBar(
         title: const Text('备忘详情'),
         actions: [
-          IconButton(tooltip: '分享', onPressed: _shareTextMemo, icon: const Icon(Icons.share_outlined)),
+          IconButton(tooltip: '分享', onPressed: _shareMemo, icon: const Icon(Icons.share_outlined)),
           PopupMenuButton<String>(
             onSelected: (v) {
               if (v == 'edit') _openEdit();
+              if (v == 'retry') _retryUpload();
               if (v == 'delete') _deleteMemo();
             },
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'edit', child: Text('编辑')),
+              if (m.status == 3) const PopupMenuItem(value: 'retry', child: Text('重新上传')),
               const PopupMenuItem(value: 'delete', child: Text('删除', style: TextStyle(color: Colors.red))),
             ],
           ),
@@ -338,6 +405,8 @@ class _MemoDetailPageState extends State<MemoDetailPage> {
                 )),
           if (m.blocks.isEmpty && m.content.trim().isNotEmpty)
             Text(m.content, style: const TextStyle(fontSize: 15, height: 1.5)),
+          const SizedBox(height: 16),
+          Text(m.statusText(), style: TextStyle(fontSize: 12, color: Colors.grey[600])),
         ],
       ),
       bottomNavigationBar: SafeArea(
@@ -416,6 +485,7 @@ class _MemoEditPageState extends State<MemoEditPage> {
       m.blocks = blocks;
       m.updatedAt = DateTime.now().millisecondsSinceEpoch;
       await NoteDatabase.instance.updateMemo(m);
+      MemoUploader.upload(m.id);
       if (mounted) Navigator.pop(context);
       return;
     }
@@ -428,6 +498,7 @@ class _MemoEditPageState extends State<MemoEditPage> {
     m.createdAt = DateTime.now().millisecondsSinceEpoch;
     m.updatedAt = m.createdAt;
     await NoteDatabase.instance.insertMemo(m);
+    MemoUploader.upload(m.id);
     if (mounted) Navigator.pop(context);
   }
 

@@ -1,5 +1,6 @@
 import '../cloud/qiniu_client.dart';
 import '../core/app_log.dart';
+import '../models/memo.dart';
 import '../models/note.dart';
 
 /// 删除一条笔记在七牛上的文字、网页和照片。对齐安卓端 CloudDelete.java。
@@ -32,5 +33,16 @@ class CloudDelete {
       }
     }
     return (deleted: deleted, failed: failed);
+  }
+
+  /// 删除一条备忘在七牛上的 JSON（对齐安卓 MemoCloud.deleteCloud，不删照片）。
+  static Future<void> deleteMemo(Memo memo) async {
+    if (memo.status != 2 || memo.remoteId.trim().isEmpty) return;
+    final key = QiniuClient.memoJsonKey(memo);
+    try {
+      await QiniuClient.deleteObject(key);
+    } catch (e) {
+      AppLog.instance.w('备忘云端删除', '删除失败：$key，原因：$e');
+    }
   }
 }

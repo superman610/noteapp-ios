@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/app_log.dart';
+import 'core/password_gate.dart';
+import 'core/prefs.dart';
 import 'ui/common.dart';
 import 'ui/home_page.dart';
 
@@ -48,7 +50,63 @@ class NoteApp extends StatelessWidget {
           bodyMedium: TextStyle(color: kTextMain),
         ),
       ),
-      home: const HomePage(),
+      home: const HomeGate(),
+    );
+  }
+}
+
+/// 开屏解锁：设了操作密码就先过门禁，通过后进首页；取消则留在锁屏页可重试。
+class HomeGate extends StatefulWidget {
+  const HomeGate({super.key});
+
+  @override
+  State<HomeGate> createState() => _HomeGateState();
+}
+
+class _HomeGateState extends State<HomeGate> {
+  bool _unlocked = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _check());
+  }
+
+  Future<void> _check() async {
+    final need = await Prefs.hasPassword();
+    if (!mounted) return;
+    if (!need) {
+      setState(() => _unlocked = true);
+      return;
+    }
+    final ok = await PasswordGate.require(
+      context,
+      message: '进入应用前，请先输入密码。',
+    );
+    if (!mounted) return;
+    setState(() => _unlocked = ok);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_unlocked) return const HomePage();
+    return Scaffold(
+      body: Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.lock_outline, size: 56, color: kPrimaryBlue),
+            const SizedBox(height: 16),
+            const Text('工作笔记',
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            Text('已开启密码保护，请先解锁',
+                style: TextStyle(fontSize: 13, color: Colors.grey[600])),
+            const SizedBox(height: 20),
+            FilledButton(onPressed: _check, child: const Text('重新解锁')),
+          ],
+        ),
+      ),
     );
   }
 }

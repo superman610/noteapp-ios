@@ -26,6 +26,13 @@ class QiniuClient {
 
   static String memoHtmlKey(Memo m) => 'memos/html/${m.remoteId}.html';
 
+  /// 备忘 JSON：memos/<remoteId>.json。
+  static String memoJsonKey(Memo m) => 'memos/${m.remoteId}.json';
+
+  /// 备忘照片：memos/photos/<remoteId>/img_<uuid>.jpg。
+  static String memoPhotoKey(Memo m) =>
+      'memos/photos/${m.remoteId}/img_${_uuid.v4().replaceAll('-', '')}.jpg';
+
   static String photoKey(Note n, int index) =>
       'notes/${n.dayPath()}/${n.remoteId}/$index.jpg';
 
