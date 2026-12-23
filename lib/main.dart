@@ -6,6 +6,7 @@ import 'core/password_gate.dart';
 import 'core/prefs.dart';
 import 'ui/common.dart';
 import 'ui/home_page.dart';
+import 'ui/splash_page.dart';
 
 /// 工作笔记 App 入口。
 /// 逻辑层在 lib/core、lib/cloud、lib/db；界面层在 lib/ui。
@@ -76,8 +77,36 @@ class NoteApp extends StatelessWidget {
           bodyMedium: TextStyle(color: kTextMain),
         ),
       ),
-      home: const HomeGate(),
+      home: const SplashGate(),
     );
+  }
+}
+
+/// 开屏先展示 logo 页约 1.2 秒，再进密码锁/首页。
+class SplashGate extends StatefulWidget {
+  const SplashGate({super.key});
+
+  @override
+  State<SplashGate> createState() => _SplashGateState();
+}
+
+class _SplashGateState extends State<SplashGate> {
+  bool _showSplash = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await Future.delayed(const Duration(milliseconds: 1200));
+      if (!mounted) return;
+      setState(() => _showSplash = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_showSplash) return const SplashPage();
+    return const HomeGate();
   }
 }
 

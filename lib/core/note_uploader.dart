@@ -4,6 +4,7 @@ import 'dart:io';
 import '../cloud/html_builder.dart';
 import '../cloud/qiniu_client.dart';
 import '../core/app_log.dart';
+import '../core/image_util.dart';
 import '../db/note_database.dart';
 import '../models/note.dart';
 
@@ -67,6 +68,18 @@ class NoteUploader {
         final hdToken = await QiniuClient.fetchToken(hdKey);
         await QiniuClient.uploadBytes(bytes, hdKey, hdToken);
         b.key = hdKey;
+        // 从高清压一份小图传上去，浏览页先看小图；小图失败不阻断高清。
+        try {
+          final thumb = ImageUtil.makeThumb(bytes, 960, 70);
+          if (thumb != null) {
+            final thumbKey = QiniuClient.thumbKeyFor(hdKey);
+            final thumbToken = await QiniuClient.fetchToken(thumbKey);
+            await QiniuClient.uploadBytes(thumb, thumbKey, thumbToken);
+            b.thumbKey = thumbKey;
+          }
+        } catch (e) {
+          AppLog.instance.w('上传', '小图压缩上传失败，按高清兜底：$e');
+        }
       }
 
       n.syncPhotoLists();

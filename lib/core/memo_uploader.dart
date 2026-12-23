@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../cloud/qiniu_client.dart';
 import '../core/app_log.dart';
+import '../core/image_util.dart';
 import '../db/note_database.dart';
 import '../models/memo.dart';
 
@@ -67,6 +68,18 @@ class MemoUploader {
         final token = await QiniuClient.fetchToken(photoKey);
         await QiniuClient.uploadBytes(bytes, photoKey, token);
         b.key = photoKey;
+        // 从高清压一份小图传上去；小图失败不阻断高清。
+        try {
+          final thumb = ImageUtil.makeThumb(bytes, 960, 70);
+          if (thumb != null) {
+            final thumbKey = QiniuClient.thumbKeyFor(photoKey);
+            final thumbToken = await QiniuClient.fetchToken(thumbKey);
+            await QiniuClient.uploadBytes(thumb, thumbKey, thumbToken);
+            b.thumbKey = thumbKey;
+          }
+        } catch (e) {
+          AppLog.instance.w('备忘上传', '小图压缩上传失败，按高清兜底：$e');
+        }
         m.updatedAt = DateTime.now().millisecondsSinceEpoch;
         await db.updateMemo(m);
       }
@@ -112,6 +125,10 @@ class MemoUploader {
         final url = b.key.isEmpty ? '' : await QiniuClient.publicUrl(b.key);
         o['key'] = b.key;
         o['url'] = url;
+        o['thumbKey'] = b.thumbKey;
+        final thumbUrl =
+            b.thumbKey.isEmpty ? '' : await QiniuClient.publicUrl(b.thumbKey);
+        o['thumbUrl'] = thumbUrl;
       }
       blocks.add(o);
     }

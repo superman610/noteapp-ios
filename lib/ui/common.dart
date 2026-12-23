@@ -91,6 +91,9 @@ class CachedImage extends StatefulWidget {
   /// 对齐安卓 FIT_CENTER + WRAP_CONTENT 的做法。
   final bool adaptive;
 
+  /// 强制取高清原图（查看器用），跳过浏览页的小图档。
+  final bool forceHd;
+
   const CachedImage({
     super.key,
     required this.block,
@@ -99,6 +102,7 @@ class CachedImage extends StatefulWidget {
     this.fit = BoxFit.cover,
     this.emptyHint = '暂无照片',
     this.adaptive = false,
+    this.forceHd = false,
   });
 
   @override
@@ -111,7 +115,7 @@ class _CachedImageState extends State<CachedImage> {
   @override
   void initState() {
     super.initState();
-    _future = PhotoCache.ensureLocal(widget.block);
+    _future = PhotoCache.ensureLocal(widget.block, forceHd: widget.forceHd);
   }
 
   BoxFit get _fit => widget.adaptive ? BoxFit.fitWidth : widget.fit;

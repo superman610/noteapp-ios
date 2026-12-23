@@ -35,6 +35,8 @@ dependencies:
   webview_flutter: ^4.10.0
   # 把查看器里的照片保存到系统相册
   saver_gallery: ^5.1.0
+  # 图片解码缩放：上传时压一份小图档
+  image: ^4.3.0
 
 dev_dependencies:
   flutter_test:
@@ -43,3 +45,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/cckdn_logo.png

@@ -63,11 +63,13 @@ class Cleanup {
     for (final n in await db.all()) {
       for (final b in n.blocks) {
         if (b.localPath.isNotEmpty) used.add(File(b.localPath).absolute.path);
+        if (b.thumbLocal.isNotEmpty) used.add(File(b.thumbLocal).absolute.path);
       }
     }
     for (final m in await db.allMemos()) {
       for (final b in m.blocks) {
         if (b.localPath.isNotEmpty) used.add(File(b.localPath).absolute.path);
+        if (b.thumbLocal.isNotEmpty) used.add(File(b.thumbLocal).absolute.path);
       }
     }
 

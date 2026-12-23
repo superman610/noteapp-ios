@@ -50,7 +50,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
     final b = _images[_index];
     setState(() => _saving = true);
     try {
-      final file = await PhotoCache.ensureLocal(b);
+      final file = await PhotoCache.ensureLocal(b, forceHd: true);
       if (file == null || !file.existsSync()) {
         if (mounted) {
           ScaffoldMessenger.of(context)
@@ -129,7 +129,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
       minScale: 1.0,
       maxScale: 4.0,
       child: Center(
-        child: CachedImage(block: b, fit: BoxFit.contain, emptyHint: '暂无照片'),
+        child: CachedImage(block: b, fit: BoxFit.contain, emptyHint: '暂无照片', forceHd: true),
       ),
     );
   }

@@ -244,6 +244,7 @@ class CloudSync {
         type: type,
         text: bj['text'] as String? ?? '',
         key: bj['key'] as String? ?? '',
+        thumbKey: bj['thumbKey'] as String? ?? '',
       ));
     }
     if (m.blocks.isEmpty && m.body.trim().isNotEmpty) {
