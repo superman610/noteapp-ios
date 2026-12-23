@@ -8,6 +8,7 @@ import '../core/cloud_delete.dart';
 import '../core/cloud_sync.dart';
 import '../core/memo_uploader.dart';
 import '../core/password_gate.dart';
+import '../core/photo_store.dart';
 import '../core/share_helper.dart';
 import '../db/note_database.dart';
 import '../models/block.dart';
@@ -463,7 +464,8 @@ class _MemoEditPageState extends State<MemoEditPage> {
   Future<void> _pickImageAfter(int index, ImageSource source) async {
     final picked = await ImagePicker().pickImage(source: source, imageQuality: 85);
     if (picked == null) return;
-    final nb = Block(type: 'image', localPath: picked.path);
+    final path = await PhotoStore.persistPicked(picked);
+    final nb = Block(type: 'image', localPath: path);
     _blocks.insert(index + 1, nb);
     _ctrls[nb] = TextEditingController();
     if (mounted) setState(() {});

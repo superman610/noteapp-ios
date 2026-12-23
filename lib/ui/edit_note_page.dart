@@ -8,10 +8,12 @@ import 'package:uuid/uuid.dart';
 import '../core/draft_store.dart';
 import '../core/location_resolver.dart';
 import '../core/note_uploader.dart';
+import '../core/photo_store.dart';
 import '../core/prefs.dart';
 import '../db/note_database.dart';
 import '../models/block.dart';
 import '../models/note.dart';
+import 'common.dart';
 
 /// 新建 / 编辑笔记。
 class EditNotePage extends StatefulWidget {
@@ -91,7 +93,7 @@ class _EditNotePageState extends State<EditNotePage> {
     d.type = _type;
     d.eventTime = _eventTime.millisecondsSinceEpoch;
     d.people = _people.toList();
-    d.blocks = _blocks.map((b) => b.copy()).toList();
+    d.blocks = _collectBlocks();
     return d;
   }
 
@@ -111,10 +113,29 @@ class _EditNotePageState extends State<EditNotePage> {
   Future<void> _pickImage(ImageSource source) async {
     final picked = await ImagePicker().pickImage(source: source, imageQuality: 85);
     if (picked == null) return;
+    final path = await PhotoStore.persistPicked(picked);
     setState(() {
-      _blocks.add(Block(type: 'image', localPath: picked.path));
+      _blocks.add(Block(type: 'image', localPath: path));
     });
     _scheduleDraftSave();
+  }
+
+  /// 收块：空文字丢掉；图片块本地文件在、或云端已有编号才保留。
+  List<Block> _collectBlocks() {
+    final kept = <Block>[];
+    for (final b in _blocks) {
+      if (b.isImage) {
+        final localOk = b.localPath.isNotEmpty && File(b.localPath).existsSync();
+        if (localOk || b.key.isNotEmpty) kept.add(b);
+      } else {
+        final t = b.text.trim();
+        if (t.isNotEmpty) {
+          b.text = t;
+          kept.add(b);
+        }
+      }
+    }
+    return kept;
   }
 
   Future<void> _loadOptions() async {
@@ -232,7 +253,7 @@ class _EditNotePageState extends State<EditNotePage> {
       note.oldDayPath = note.dayPath();
       note.eventTime = _eventTime.millisecondsSinceEpoch;
       note.body = body;
-      note.blocks = _blocks;
+      note.blocks = _collectBlocks();
       note.people = _people.toList();
       note.syncPhotoLists();
       note.lastError = '';
@@ -250,7 +271,7 @@ class _EditNotePageState extends State<EditNotePage> {
     note.type = _type;
     note.eventTime = _eventTime.millisecondsSinceEpoch;
     note.body = body;
-    note.blocks = _blocks;
+    note.blocks = _collectBlocks();
     note.people = _people.toList();
     note.syncPhotoLists();
     note.createdAt = DateTime.now().millisecondsSinceEpoch;
@@ -508,7 +529,6 @@ class _EditNotePageState extends State<EditNotePage> {
   }
 
   Widget _imageBlock(Block b, int i) {
-    final hasFile = b.localPath.isNotEmpty && File(b.localPath).existsSync();
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Column(
@@ -516,22 +536,11 @@ class _EditNotePageState extends State<EditNotePage> {
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(8),
-            child: hasFile
-                ? Image.file(
-                    File(b.localPath),
-                    height: 120,
-                    width: double.infinity,
-                    fit: BoxFit.cover,
-                  )
-                : Container(
-                    height: 120,
-                    width: double.infinity,
-                    decoration: BoxDecoration(
-                      color: Colors.grey[200],
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Center(child: Icon(Icons.image, size: 36, color: Colors.grey)),
-                  ),
+            child: CachedImage(
+              block: b,
+              height: 120,
+              width: double.infinity,
+            ),
           ),
           const SizedBox(height: 4),
           Text('现场照片', style: TextStyle(fontSize: 11, color: Colors.grey[600])),

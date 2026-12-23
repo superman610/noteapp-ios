@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import 'block.dart';
@@ -43,13 +45,13 @@ class Note {
   List<Block> imageBlocks() =>
       blocks.where((b) => b.isImage).toList();
 
-  /// 应有照片数：本地有文件，或云端有编号，都算一张
+  /// 应有照片数：本地文件真在，或云端有编号，都算一张；路径失效的不算。
   int countPhotos() {
     var c = 0;
     for (final b in imageBlocks()) {
-      final hasPath = b.localPath.isNotEmpty;
       final hasKey = b.key.isNotEmpty;
-      if (hasPath || hasKey) c++;
+      final hasFile = b.localPath.isNotEmpty && File(b.localPath).existsSync();
+      if (hasKey || hasFile) c++;
     }
     return c;
   }
