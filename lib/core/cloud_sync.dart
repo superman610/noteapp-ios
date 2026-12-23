@@ -64,18 +64,32 @@ class CloudSync {
     }
 
     final db = NoteDatabase.instance;
-    for (final entry in byRid.values) {
+    // 正文先并行下载，缩短等一批记录的时间；归并写库仍一条条来，避免互相覆盖。
+    final fetched = await Future.wait(byRid.values.map((entry) async {
       final url = entry['url'] as String? ?? '';
       final cloudKey = entry['key'] as String? ?? '';
-      if (url.isEmpty) continue;
+      if (url.isEmpty) return null;
+      try {
+        final body = await _httpGetRetry(url);
+        final json = jsonDecode(body) as Map<String, dynamic>;
+        return (cloudKey, json);
+      } catch (e) {
+        AppLog.instance.w('云端同步', '这条笔记没拉下来，先跳过：$cloudKey，原因：$e');
+        if (cloudKey.isNotEmpty) await Prefs.markFailedKeys([cloudKey]);
+        return null;
+      }
+    }));
+
+    for (final f in fetched) {
+      if (f == null) continue;
+      final cloudKey = f.$1;
+      final json = f.$2;
       try {
         final existing = await db.findByRemoteId(_ridFromKey(cloudKey));
         // 自动模式：本机已有、上一轮没拉下来的，先跳过，避免每轮干等超时。
         if (!manual && existing != null && await Prefs.isFailedKey(cloudKey)) {
           continue;
         }
-        final body = await _httpGetRetry(url);
-        final json = jsonDecode(body) as Map<String, dynamic>;
         final remote = _noteFromJson(json);
         if (remote.remoteId.isEmpty) continue;
 
@@ -94,8 +108,7 @@ class CloudSync {
           result['added'] = (result['added'] ?? 0) + 1;
         }
       } catch (e) {
-        AppLog.instance.w('云端同步', '这条笔记没拉下来，先跳过：$cloudKey，原因：$e');
-        if (cloudKey.isNotEmpty) await Prefs.markFailedKeys([cloudKey]);
+        AppLog.instance.w('云端同步', '归并笔记失败：$e');
       }
     }
   }
@@ -116,17 +129,31 @@ class CloudSync {
     }
 
     final db = NoteDatabase.instance;
-    for (final entry in byRid.values) {
+    // 正文先并行下载，归并写库仍一条条来。
+    final fetched = await Future.wait(byRid.values.map((entry) async {
       final url = entry['url'] as String? ?? '';
       final cloudKey = entry['key'] as String? ?? '';
-      if (url.isEmpty) continue;
+      if (url.isEmpty) return null;
+      try {
+        final body = await _httpGetRetry(url);
+        final json = jsonDecode(body) as Map<String, dynamic>;
+        return (cloudKey, json);
+      } catch (e) {
+        AppLog.instance.w('云端同步', '这条备忘没拉下来，先跳过：$cloudKey，原因：$e');
+        if (cloudKey.isNotEmpty) await Prefs.markFailedKeys([cloudKey]);
+        return null;
+      }
+    }));
+
+    for (final f in fetched) {
+      if (f == null) continue;
+      final cloudKey = f.$1;
+      final json = f.$2;
       try {
         final existing = await db.memoByRemoteId(_ridFromMemoKey(cloudKey));
         if (!manual && existing != null && await Prefs.isFailedKey(cloudKey)) {
           continue;
         }
-        final body = await _httpGetRetry(url);
-        final json = jsonDecode(body) as Map<String, dynamic>;
         final remote = _memoFromJson(json);
         if (remote.remoteId.isEmpty) continue;
 
@@ -143,8 +170,7 @@ class CloudSync {
           result['added'] = (result['added'] ?? 0) + 1;
         }
       } catch (e) {
-        AppLog.instance.w('云端同步', '这条备忘没拉下来，先跳过：$cloudKey，原因：$e');
-        if (cloudKey.isNotEmpty) await Prefs.markFailedKeys([cloudKey]);
+        AppLog.instance.w('云端同步', '归并备忘失败：$e');
       }
     }
   }

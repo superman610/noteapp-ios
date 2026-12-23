@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import '../core/cloud_delete.dart';
 import '../core/cloud_sync.dart';
+import '../core/export_helper.dart';
 import '../core/memo_uploader.dart';
 import '../core/password_gate.dart';
 import '../core/photo_store.dart';
@@ -261,6 +262,16 @@ class _MemoDetailPageState extends State<MemoDetailPage> {
               onTap: () => Navigator.pop(ctx, 'html'),
             ),
             ListTile(
+              leading: const Icon(Icons.picture_as_pdf_outlined),
+              title: const Text('分享 PDF'),
+              onTap: () => Navigator.pop(ctx, 'pdf'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('分享长图'),
+              onTap: () => Navigator.pop(ctx, 'long'),
+            ),
+            ListTile(
               leading: const Icon(Icons.image_outlined),
               title: const Text('分享照片'),
               onTap: () => Navigator.pop(ctx, 'photos'),
@@ -284,6 +295,20 @@ class _MemoDetailPageState extends State<MemoDetailPage> {
         if (mounted) await ShareHelper.shareText('${m.title}\n$url', subject: m.title);
       } catch (e) {
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('生成网页失败：$e')));
+      }
+    } else if (action == 'pdf') {
+      try {
+        final f = await ExportHelper.exportMemoPdf(context, m);
+        if (mounted) await ShareHelper.shareFile(f, subject: m.title);
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('生成 PDF 失败：$e')));
+      }
+    } else if (action == 'long') {
+      try {
+        final f = await ExportHelper.exportMemoLongImage(context, m);
+        if (mounted) await ShareHelper.shareFile(f, subject: m.title);
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('生成长图失败：$e')));
       }
     } else if (action == 'photos') {
       try {

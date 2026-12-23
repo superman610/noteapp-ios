@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../cloud/qiniu_client.dart';
 import '../core/cloud_delete.dart';
+import '../core/export_helper.dart';
 import '../core/note_uploader.dart';
 import '../core/password_gate.dart';
 import '../core/share_helper.dart';
@@ -138,6 +139,16 @@ class _DetailNotePageState extends State<DetailNotePage> {
               onTap: () => Navigator.pop(ctx, 'html'),
             ),
             ListTile(
+              leading: const Icon(Icons.picture_as_pdf_outlined),
+              title: const Text('分享 PDF'),
+              onTap: () => Navigator.pop(ctx, 'pdf'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('分享长图'),
+              onTap: () => Navigator.pop(ctx, 'long'),
+            ),
+            ListTile(
               leading: const Icon(Icons.image_outlined),
               title: const Text('分享照片'),
               onTap: () => Navigator.pop(ctx, 'photos'),
@@ -155,6 +166,20 @@ class _DetailNotePageState extends State<DetailNotePage> {
         if (mounted) await ShareHelper.shareText('${n.title}\n$url', subject: n.title);
       } catch (e) {
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('生成网页失败：$e')));
+      }
+    } else if (action == 'pdf') {
+      try {
+        final f = await ExportHelper.exportNotePdf(context, n);
+        if (mounted) await ShareHelper.shareFile(f, subject: n.title);
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('生成 PDF 失败：$e')));
+      }
+    } else if (action == 'long') {
+      try {
+        final f = await ExportHelper.exportNoteLongImage(context, n);
+        if (mounted) await ShareHelper.shareFile(f, subject: n.title);
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('生成长图失败：$e')));
       }
     } else if (action == 'photos') {
       try {

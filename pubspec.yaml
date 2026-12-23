@@ -37,6 +37,7 @@ dependencies:
   saver_gallery: ^5.1.0
   # 图片解码缩放：上传时压一份小图档
   image: ^4.3.0
+  pdf: ^3.14.0
 
 dev_dependencies:
   flutter_test:

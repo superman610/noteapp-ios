@@ -15,6 +15,11 @@ class ShareHelper {
     await Share.share(text, subject: subject);
   }
 
+  /// 分享单个导出的文件（长图 JPEG、PDF 等）。
+  static Future<void> shareFile(File file, {String? subject}) async {
+    await Share.shareXFiles([XFile(file.path)], subject: subject);
+  }
+
   /// 多条笔记拼成纯文字分享。
   static String composeText(List<Note> notes) {
     final sb = StringBuffer();
