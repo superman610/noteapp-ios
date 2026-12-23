@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../db/note_database.dart';
+import '../models/block.dart';
 import '../models/note.dart';
 import 'common.dart';
 import 'edit_note_page.dart';
@@ -33,6 +36,15 @@ class _DetailNotePageState extends State<DetailNotePage> {
     });
   }
 
+  Future<void> _toggleStar() async {
+    final n = _note;
+    if (n == null) return;
+    n.starred = n.starred == 1 ? 0 : 1;
+    await NoteDatabase.instance.update(n);
+    if (!mounted) return;
+    setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -49,6 +61,14 @@ class _DetailNotePageState extends State<DetailNotePage> {
       appBar: AppBar(
         title: const Text('详情'),
         actions: [
+          IconButton(
+            tooltip: n.starred == 1 ? '取消重点' : '标为重点',
+            onPressed: _toggleStar,
+            icon: Icon(
+              n.starred == 1 ? Icons.star : Icons.star_border,
+              color: n.starred == 1 ? Colors.amber : Colors.white,
+            ),
+          ),
           IconButton(
             tooltip: '编辑',
             onPressed: () async {
@@ -98,27 +118,38 @@ class _DetailNotePageState extends State<DetailNotePage> {
     );
   }
 
-  Widget _imageBlock(dynamic b) {
-    final hasFile = (b.localPath as String).isNotEmpty;
+  Widget _imageBlock(Block b) {
+    final hasFile = b.localPath.isNotEmpty && File(b.localPath).existsSync();
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            height: 160,
-            decoration: BoxDecoration(
-              color: Colors.grey[200],
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Center(
-              child: Text(
-                hasFile ? '本地照片' : '云端照片（待接入懒加载）',
-                style: TextStyle(color: Colors.grey[600], fontSize: 13),
-              ),
-            ),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: hasFile
+                ? Image.file(
+                    File(b.localPath),
+                    height: 160,
+                    width: double.infinity,
+                    fit: BoxFit.cover,
+                  )
+                : Container(
+                    height: 160,
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      color: Colors.grey[200],
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Center(
+                      child: Text(
+                        b.key.isNotEmpty ? '云端照片（待接入懒加载）' : '暂无照片',
+                        style: TextStyle(color: Colors.grey[600], fontSize: 13),
+                      ),
+                    ),
+                  ),
           ),
-          if (b.text.toString().trim().isNotEmpty)
+          if (b.text.trim().isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(b.text, style: TextStyle(fontSize: 12, color: Colors.grey[700])),

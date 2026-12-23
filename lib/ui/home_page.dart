@@ -335,8 +335,8 @@ class _HomePageState extends State<HomePage> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(icon, size: 22),
-          Text(label, style: const TextStyle(fontSize: 12)),
+          Icon(icon, size: 22, color: kPrimaryBlue),
+          Text(label, style: const TextStyle(fontSize: 12, color: kPrimaryBlue)),
         ],
       ),
     );

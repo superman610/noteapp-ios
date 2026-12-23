@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/app_log.dart';
+import 'ui/common.dart';
 import 'ui/home_page.dart';
 
 /// 工作笔记 App 入口。
@@ -19,9 +21,32 @@ class NoteApp extends StatelessWidget {
     return MaterialApp(
       title: '工作笔记',
       debugShowCheckedModeBanner: false,
+      locale: const Locale('zh', 'CN'),
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
         useMaterial3: true,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: kPrimaryBlue,
+          primary: kPrimaryBlue,
+          surface: Colors.white,
+        ),
+        scaffoldBackgroundColor: kPageBackground,
+        appBarTheme: const AppBarTheme(
+          backgroundColor: kPrimaryBlue,
+          foregroundColor: Colors.white,
+          elevation: 1,
+          centerTitle: false,
+        ),
+        cardTheme: const CardThemeData(color: Colors.white, elevation: 1),
+        textTheme: const TextTheme(
+          bodyLarge: TextStyle(color: kTextMain),
+          bodyMedium: TextStyle(color: kTextMain),
+        ),
       ),
       home: const HomePage(),
     );

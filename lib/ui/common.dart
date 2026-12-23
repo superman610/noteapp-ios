@@ -2,6 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../models/note.dart';
 
+/// 安卓版配色：主蓝 #1677FF，深蓝 #0958D9，页面背景 #F4F6F8，卡片白。
+const Color kPrimaryBlue = Color(0xFF1677FF);
+const Color kPrimaryDark = Color(0xFF0958D9);
+const Color kPageBackground = Color(0xFFF4F6F8);
+const Color kTextMain = Color(0xFF1F2329);
+const Color kTextSub = Color(0xFF646A73);
+
 /// 状态角标文案和底色。对齐安卓端 NoteListAdapter。
 class StatusBadge {
   static String text(Note n) {

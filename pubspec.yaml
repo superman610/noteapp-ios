@@ -10,6 +10,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # 内置本地化包，用于日期/时间选择器等中文文案
+  flutter_localizations:
+    sdk: flutter
   cupertino_icons: ^1.0.8
 
   # 网络请求（七牛上传/列举/删除、模型接口）

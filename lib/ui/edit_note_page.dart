@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
@@ -404,22 +406,34 @@ class _EditNotePageState extends State<EditNotePage> {
   }
 
   Widget _imageBlock(Block b, int i) {
-    final source = b.localPath.isNotEmpty ? b.localPath : b.key;
+    final hasFile = b.localPath.isNotEmpty && File(b.localPath).existsSync();
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            height: 120,
-            decoration: BoxDecoration(
-              color: Colors.grey[200],
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: const Center(child: Icon(Icons.image, size: 36, color: Colors.grey)),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: hasFile
+                ? Image.file(
+                    File(b.localPath),
+                    height: 120,
+                    width: double.infinity,
+                    fit: BoxFit.cover,
+                  )
+                : Container(
+                    height: 120,
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      color: Colors.grey[200],
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Center(child: Icon(Icons.image, size: 36, color: Colors.grey)),
+                  ),
           ),
           const SizedBox(height: 4),
-          Text('图片：$source', style: TextStyle(fontSize: 11, color: Colors.grey[600])),
+          Text(b.key.isEmpty ? '图片' : '图片：${b.key}',
+              style: TextStyle(fontSize: 11, color: Colors.grey[600])),
           Align(
             alignment: Alignment.centerRight,
             child: IconButton(
