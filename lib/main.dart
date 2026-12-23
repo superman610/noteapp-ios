@@ -45,6 +45,32 @@ class NoteApp extends StatelessWidget {
           centerTitle: false,
         ),
         cardTheme: const CardThemeData(color: Colors.white, elevation: 1),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: ButtonStyle(
+            padding: MaterialStateProperty.all(
+                const EdgeInsets.symmetric(horizontal: 10, vertical: 8)),
+            minimumSize: MaterialStateProperty.all(const Size(0, 42)),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            alignment: Alignment.center,
+          ),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: ButtonStyle(
+            padding: MaterialStateProperty.all(
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 8)),
+            minimumSize: MaterialStateProperty.all(const Size(0, 44)),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            alignment: Alignment.center,
+          ),
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: ButtonStyle(
+            padding: MaterialStateProperty.all(
+                const EdgeInsets.symmetric(horizontal: 10, vertical: 6)),
+            minimumSize: MaterialStateProperty.all(const Size(0, 36)),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+        ),
         textTheme: const TextTheme(
           bodyLarge: TextStyle(color: kTextMain),
           bodyMedium: TextStyle(color: kTextMain),

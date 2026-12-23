@@ -615,7 +615,7 @@ class _MemoEditPageState extends State<MemoEditPage> {
             child: OutlinedButton.icon(
               onPressed: () => _addTextAfter(i),
               icon: const Icon(Icons.edit, size: 18),
-              label: const Text('＋ 插文字'),
+              label: buttonLabel('＋ 插文字'),
             ),
           ),
           const SizedBox(width: 6),
@@ -623,7 +623,7 @@ class _MemoEditPageState extends State<MemoEditPage> {
             child: OutlinedButton.icon(
               onPressed: () => _showImageMenu(i),
               icon: const Icon(Icons.image_outlined, size: 18),
-              label: const Text('＋ 插图片'),
+              label: buttonLabel('＋ 插图片'),
             ),
           ),
         ],

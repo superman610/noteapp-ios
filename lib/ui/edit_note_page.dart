@@ -466,24 +466,24 @@ class _EditNotePageState extends State<EditNotePage> {
                   _refreshTitle();
                   _scheduleDraftSave();
                 },
-                icon: const Icon(Icons.edit),
-                label: const Text('加文字'),
+                icon: const Icon(Icons.edit, size: 18),
+                label: buttonLabel('加文字'),
               ),
             ),
             const SizedBox(width: 5),
             Expanded(
               child: OutlinedButton.icon(
                 onPressed: () => _pickImage(ImageSource.camera),
-                icon: const Icon(Icons.camera_alt),
-                label: const Text('拍照附图'),
+                icon: const Icon(Icons.camera_alt, size: 18),
+                label: buttonLabel('拍照附图'),
               ),
             ),
             const SizedBox(width: 5),
             Expanded(
               child: OutlinedButton.icon(
                 onPressed: () => _pickImage(ImageSource.gallery),
-                icon: const Icon(Icons.photo_library),
-                label: const Text('相册附图'),
+                icon: const Icon(Icons.photo_library, size: 18),
+                label: buttonLabel('相册附图'),
               ),
             ),
           ],

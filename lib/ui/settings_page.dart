@@ -352,20 +352,23 @@ class _SettingsPageState extends State<SettingsPage> {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     return Scaffold(
-      body: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _buildNav(),
-          Expanded(
-            child: Container(
-              color: kPageBackground,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(14),
-                child: _buildSection(),
+      body: SafeArea(
+        top: true,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildNav(),
+            Expanded(
+              child: Container(
+                color: kPageBackground,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(14),
+                  child: _buildSection(),
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -567,14 +570,14 @@ class _SettingsPageState extends State<SettingsPage> {
                 Expanded(
                   child: OutlinedButton(
                     onPressed: _backupBusy ? null : _backupNow,
-                    child: const Text('立即备份设置'),
+                    child: buttonLabel('立即备份设置'),
                   ),
                 ),
                 const SizedBox(width: 6),
                 Expanded(
                   child: FilledButton(
                     onPressed: _backupBusy ? null : _restoreNow,
-                    child: const Text('从云端恢复'),
+                    child: buttonLabel('从云端恢复'),
                   ),
                 ),
               ],
@@ -609,17 +612,17 @@ class _SettingsPageState extends State<SettingsPage> {
             Row(
               children: [
                 Expanded(
-                  child: OutlinedButton(onPressed: _refreshLog, child: const Text('刷新')),
+                  child: OutlinedButton(onPressed: _refreshLog, child: buttonLabel('刷新')),
                 ),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: FilledButton(onPressed: _shareLog, child: const Text('分享日志')),
+                  child: FilledButton(onPressed: _shareLog, child: buttonLabel('分享日志')),
                 ),
                 const SizedBox(width: 6),
                 Expanded(
                   child: OutlinedButton(
                     onPressed: _clearLog,
-                    child: const Text('清空', style: TextStyle(color: Colors.red)),
+                    child: buttonLabel('清空', color: Colors.red),
                   ),
                 ),
               ],

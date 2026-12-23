@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
@@ -57,7 +58,9 @@ class AppLog {
     final f = _logFile;
     if (f == null || !await f.exists()) return '还没有日志。';
     try {
-      var text = await f.readAsString();
+      // 按字节读，宽松解码：混进坏字节时替换成占位符，不让整段日志读不出来。
+      final bytes = await f.readAsBytes();
+      var text = utf8.decode(bytes, allowMalformed: true);
       const maxRead = 200000;
       if (text.length > maxRead) {
         text = '……前面的日志太长，只显示最后一部分……\n' +

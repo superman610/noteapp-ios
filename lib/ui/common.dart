@@ -112,6 +112,14 @@ class _CachedImageState extends State<CachedImage> {
   @override
   Widget build(BuildContext context) {
     final b = widget.block;
+    // 本机文件还在就直接读本地，不等云端编号；刚选的图只有本地路径。
+    if (b.localPath.isNotEmpty) {
+      final local = File(b.localPath);
+      if (local.existsSync()) {
+        return Image.file(local,
+            height: widget.height, width: widget.width, fit: widget.fit);
+      }
+    }
     if (b.key.isEmpty) return _empty();
     return FutureBuilder<File?>(
       future: _future,
@@ -163,6 +171,14 @@ class _CachedImageState extends State<CachedImage> {
         },
       );
 }
+
+/// 按钮上的文字：单行显示，挤不下时省略，不折成两行。
+Text buttonLabel(String text,
+        {Color? color, double fontSize = 14, FontWeight? fontWeight}) =>
+    Text(text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: color, fontSize: fontSize, fontWeight: fontWeight));
 
 /// 空列表提示。
 class EmptyHint extends StatelessWidget {

@@ -177,6 +177,37 @@ class _HomePageState extends State<HomePage> {
     _load();
   }
 
+  Future<void> _reuploadSelected() async {
+    final notes = _selectedNotes;
+    if (notes.isEmpty) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('重新上传 ${notes.length} 条笔记？'),
+        content: const Text('用新模板把选中笔记的文字和网页重新传到云端，覆盖旧链接；已经在云端的照片不会重传。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('重新上传')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    var done = 0;
+    var fail = 0;
+    for (final n in notes) {
+      await NoteUploader.upload(n.id,
+          onDone: (_) => done++, onError: (_) => fail++);
+    }
+    _exitMulti();
+    await _load();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('重传完成：成功 $done 条${fail > 0 ? '，失败 $fail 条（可看运行日志）' : ''}')),
+      );
+    }
+  }
+
   Future<void> _shareSelected() async {
     final notes = _selectedNotes;
     if (notes.isEmpty) return;
@@ -392,14 +423,21 @@ class _HomePageState extends State<HomePage> {
                   child: TextButton.icon(
                     onPressed: _selected.isEmpty ? null : _shareSelected,
                     icon: const Icon(Icons.share_outlined, color: kPrimaryBlue),
-                    label: const Text('分享', style: TextStyle(color: kPrimaryBlue)),
+                    label: buttonLabel('分享', color: kPrimaryBlue),
+                  ),
+                ),
+                Expanded(
+                  child: TextButton.icon(
+                    onPressed: _selected.isEmpty ? null : _reuploadSelected,
+                    icon: const Icon(Icons.cloud_upload_outlined, color: Colors.orange),
+                    label: buttonLabel('重传', color: Colors.orange),
                   ),
                 ),
                 Expanded(
                   child: TextButton.icon(
                     onPressed: _selected.isEmpty ? null : _confirmDeleteSelected,
                     icon: const Icon(Icons.delete_outline, color: Colors.red),
-                    label: const Text('删除', style: TextStyle(color: Colors.red)),
+                    label: buttonLabel('删除', color: Colors.red),
                   ),
                 ),
               ],
