@@ -1,9 +1,46 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noteapp/core/export_helper.dart';
 import 'package:image/image.dart' as img;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 void main() {
+  test('分段点避开照片：不把单张照片切开', () {
+    const srcH = 1600.0;
+    const pageH = 770.0;
+    const images = [ImageSpan(400, 900), ImageSpan(1100, 1400)];
+
+    final breaks = ExportHelper.computeBreaks(srcH, pageH, images);
+
+    // 每个分界都不能落在照片的开区间里（贴上边或下边不算切进）。
+    for (final b in breaks) {
+      for (final s in images) {
+        expect(s.top < b && b < s.bottom, isFalse,
+            reason: '分界 $b 落在照片 ${s.top}-${s.bottom} 内');
+      }
+    }
+    // 末段必须收在整图底部。
+    expect(breaks.last, srcH);
+    // 每段高度不超过一页。
+    var prev = 0.0;
+    for (final b in breaks) {
+      expect(b - prev, lessThanOrEqualTo(pageH + 0.5));
+      prev = b;
+    }
+  });
+
+  test('没有照片时按一页高度等分分段', () {
+    const srcH = 1600.0;
+    const pageH = 770.0;
+    final breaks = ExportHelper.computeBreaks(srcH, pageH, const []);
+    expect(breaks.last, srcH);
+    var prev = 0.0;
+    for (final b in breaks) {
+      expect(b - prev, lessThanOrEqualTo(pageH + 0.5));
+      prev = b;
+    }
+  });
+
   test('超高内容页数要向上取整，不能截断少分页', () {
     const fmt = PdfPageFormat.a4;
     const margin = 36.0;
