@@ -162,8 +162,9 @@ class _DetailNotePageState extends State<DetailNotePage> {
       await ShareHelper.shareText(ShareHelper.composeText([n]), subject: n.title);
     } else if (action == 'html') {
       try {
-        final url = await ShareHelper.uploadMergeHtml([n]);
-        if (mounted) await ShareHelper.shareText('${n.title}\n$url', subject: n.title);
+        final full = await ExportHelper.resolveWithCloud(n);
+        final url = await ShareHelper.uploadMergeHtml([full]);
+        if (mounted) await ShareHelper.shareText('${full.title}\n$url', subject: full.title);
       } catch (e) {
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('生成网页失败：$e')));
       }

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -9,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../cloud/qiniu_client.dart';
 import '../core/photo_cache.dart';
 import '../models/block.dart';
 import '../models/memo.dart';
@@ -24,6 +26,38 @@ class ExportHelper {
   static const Color _kTitle = Color(0xFF1F2329);
   static const Color _kMeta = Color(0xFF646A73);
   static const Color _kBody = Color(0xFF1F2329);
+
+  /// 导出前核对一遍云端这份记录：本地若是只剩照片的残缺壳，就用云端最新的
+  /// 标题、正文、人员补全，避免导出的长图/PDF 里只剩照片。拉不到就照旧用本地记录。
+  static Future<Note> resolveWithCloud(Note n) async {
+    if (n.remoteId.trim().isEmpty) return n;
+    final raw = await QiniuClient.fetchNoteJson(n);
+    if (raw == null) return n;
+    Note remote;
+    try {
+      remote = Note.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return n;
+    }
+    final remoteHasText = remote.title.trim().isNotEmpty ||
+        remote.blocks.any((b) => !b.isImage && b.text.trim().isNotEmpty) ||
+        remote.body.trim().isNotEmpty;
+    if (!remoteHasText) return n;
+
+    // 图片本地路径留在本机，按云端编号保留，别把手机上的原图路径清掉。
+    final localPathByKey = <String, String>{};
+    for (final b in n.blocks) {
+      if (b.key.isNotEmpty) localPathByKey[b.key] = b.localPath;
+    }
+    for (final rb in remote.blocks) {
+      if (rb.isImage && localPathByKey.containsKey(rb.key)) {
+        rb.localPath = localPathByKey[rb.key]!;
+      }
+    }
+    remote.id = n.id;
+    remote.status = n.status;
+    return remote;
+  }
 
   /// 把图文块里还在的图片都取到本地，记下原始宽高，供离屏排版定尺寸。
   static Future<Map<Block, File>> _prepareImages(List<Block> blocks) async {
@@ -100,6 +134,7 @@ class ExportHelper {
       const SizedBox(height: 18),
     ];
 
+    var hasText = false;
     for (final b in n.blocks) {
       if (b.isImage) {
         final f = imgs[b];
@@ -109,6 +144,7 @@ class ExportHelper {
       } else {
         final t = b.text.trim();
         if (t.isEmpty) continue;
+        hasText = true;
         children.add(Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Text(t,
@@ -116,7 +152,7 @@ class ExportHelper {
         ));
       }
     }
-    if (n.blocks.isEmpty && n.body.trim().isNotEmpty) {
+    if (!hasText && n.body.trim().isNotEmpty) {
       children.add(Text(n.body.trim(),
           style: const TextStyle(fontSize: 15, color: _kBody, height: 1.55)));
     }
@@ -191,6 +227,7 @@ class ExportHelper {
 
   /// 导出一条笔记的长图 JPEG。
   static Future<File> exportNoteLongImage(BuildContext context, Note n) async {
+    n = await resolveWithCloud(n);
     final imgs = await _prepareImages(n.blocks);
     final sizes = await _imageSizes(imgs);
     final png = await _renderPng(context, (w) => _noteBody(n, imgs, sizes, w));
@@ -250,6 +287,7 @@ class ExportHelper {
 
   /// 导出一条笔记的 PDF。
   static Future<File> exportNotePdf(BuildContext context, Note n) async {
+    n = await resolveWithCloud(n);
     final imgs = await _prepareImages(n.blocks);
     final sizes = await _imageSizes(imgs);
     final png = await _renderPng(context, (w) => _noteBody(n, imgs, sizes, w));

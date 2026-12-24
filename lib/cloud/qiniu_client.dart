@@ -64,6 +64,22 @@ class QiniuClient {
     return '$url${url.contains('?') ? '&' : '?'}v=$version';
   }
 
+  /// 按编号拉取云端这份笔记的 JSON 原文（公开可读，不需要签名）。
+  /// 拉不到返回 null，调用方照旧使用本地记录。
+  static Future<String?> fetchNoteJson(Note n) async {
+    if (n.remoteId.trim().isEmpty) return null;
+    try {
+      final url = await publicUrl(noteKey(n, 'json'));
+      final resp = await http.get(Uri.parse(url));
+      if (resp.statusCode == 200 && resp.body.trim().isNotEmpty) {
+        return resp.body;
+      }
+    } catch (e) {
+      AppLog.instance.w('导出补全', '拉取云端笔记 JSON 失败：$e');
+    }
+    return null;
+  }
+
   // ===== 签名 =====
 
   static String _managementToken(String ak, String sk, String path,
