@@ -256,7 +256,9 @@ class ExportHelper {
     final availH = fmt.height - margin * 2;
     final scale = availW / src.width;
     final scaledH = src.height * scale;
-    final pageCount = (scaledH / availH).clamp(1, 100).toInt();
+    // 页数必须向上取整：截断少分页时，单片缩后超高，PDF 页会把上下两端裁掉，
+    // 顶部标题、信息行和正文就只剩中间照片。
+    final pageCount = (scaledH / availH).ceil().clamp(1, 100);
     final srcPageH = src.height / pageCount;
 
     for (var i = 0; i < pageCount; i++) {
