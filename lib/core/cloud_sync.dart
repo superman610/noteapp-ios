@@ -64,15 +64,37 @@ class CloudSync {
     }
 
     final db = NoteDatabase.instance;
+
+    // 本机已有笔记按编号建索引，用来挑着下载正文。
+    final localByRid = <String, Note>{};
+    for (final n in await db.all()) {
+      if (n.remoteId.trim().isNotEmpty) localByRid[n.remoteId.trim()] = n;
+    }
+
+    // 只挑要下载正文的：本机没有，或本机记的云端上传时间跟云端不一致。
+    final targets = <Map<String, dynamic>>[];
+    var skippedSame = 0;
+    byRid.forEach((rid, entry) {
+      final pt = (entry['putTime'] as num? ?? 0).toInt();
+      final local = localByRid[rid];
+      if (local != null && local.cloudPutTime != 0 && local.cloudPutTime == pt) {
+        skippedSame++;
+        return;
+      }
+      targets.add({'rid': rid, 'entry': entry, 'putTime': pt});
+    });
+    AppLog.instance.i('云端同步', '清单 ${byRid.length} 条，跳过已一致 $skippedSame 条，待下载正文 ${targets.length} 条');
+
     // 正文先并行下载，缩短等一批记录的时间；归并写库仍一条条来，避免互相覆盖。
-    final fetched = await Future.wait(byRid.values.map((entry) async {
+    final fetched = await Future.wait(targets.map((t) async {
+      final entry = t['entry'] as Map<String, dynamic>;
       final url = entry['url'] as String? ?? '';
       final cloudKey = entry['key'] as String? ?? '';
       if (url.isEmpty) return null;
       try {
         final body = await _httpGetRetry(url);
         final json = jsonDecode(body) as Map<String, dynamic>;
-        return (cloudKey, json);
+        return (cloudKey, json, t['putTime'] as int);
       } catch (e) {
         AppLog.instance.w('云端同步', '这条笔记没拉下来，先跳过：$cloudKey，原因：$e');
         if (cloudKey.isNotEmpty) await Prefs.markFailedKeys([cloudKey]);
@@ -89,6 +111,7 @@ class CloudSync {
       if (f == null) continue;
       final cloudKey = f.$1;
       final json = f.$2;
+      final pt = f.$3;
       try {
         final rid = _ridFromKey(cloudKey);
         final existing = await db.findByRemoteId(rid);
@@ -98,6 +121,7 @@ class CloudSync {
         }
         final remote = _noteFromJson(json, fallbackRid: rid);
         if (remote.remoteId.isEmpty) continue;
+        remote.cloudPutTime = pt;
 
         if (remote.type.trim().isNotEmpty) mergedTypes.add(remote.type.trim());
         for (final p in remote.people) {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -29,17 +30,26 @@ class _MemoListPageState extends State<MemoListPage> {
   List<Memo> _memos = [];
   bool _loading = true;
   final _searchCtrl = TextEditingController();
+  Timer? _pollTimer;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _pollTimer = Timer.periodic(const Duration(seconds: 20), (_) => _syncSilent());
   }
 
   @override
   void dispose() {
+    _pollTimer?.cancel();
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _syncSilent() async {
+    final r = await CloudSync.sync();
+    if (!mounted) return;
+    if ((r['added'] ?? 0) + (r['updated'] ?? 0) > 0) _reload();
   }
 
   Future<void> _load({bool manual = false}) async {

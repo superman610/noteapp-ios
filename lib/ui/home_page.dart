@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'dart:async';
+
 import '../core/cleanup.dart';
 import '../core/cloud_sync.dart';
 import '../core/cloud_delete.dart';
@@ -31,11 +33,20 @@ class _HomePageState extends State<HomePage> {
   bool _multi = false;
   final Set<int> _selected = {};
   bool _loading = true;
+  Timer? _pollTimer;
 
   @override
   void initState() {
     super.initState();
     _load();
+    // 前台停在首页时，每隔 20 秒静默看一眼云端；同步内部有防重入，清单没变就不下载正文。
+    _pollTimer = Timer.periodic(const Duration(seconds: 20), (_) => _syncInBackground());
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
