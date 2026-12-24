@@ -80,18 +80,30 @@ class CloudSync {
       }
     }));
 
+    // 对齐安卓：把这批笔记里出现过的类型、人员回填进本地名单，
+    // 老备份缺人员名单时也能从笔记内容补回来。
+    final mergedTypes = <String>{};
+    final mergedPeople = <String>{};
+
     for (final f in fetched) {
       if (f == null) continue;
       final cloudKey = f.$1;
       final json = f.$2;
       try {
-        final existing = await db.findByRemoteId(_ridFromKey(cloudKey));
+        final rid = _ridFromKey(cloudKey);
+        final existing = await db.findByRemoteId(rid);
         // 自动模式：本机已有、上一轮没拉下来的，先跳过，避免每轮干等超时。
         if (!manual && existing != null && await Prefs.isFailedKey(cloudKey)) {
           continue;
         }
-        final remote = _noteFromJson(json);
+        final remote = _noteFromJson(json, fallbackRid: rid);
         if (remote.remoteId.isEmpty) continue;
+
+        if (remote.type.trim().isNotEmpty) mergedTypes.add(remote.type.trim());
+        for (final p in remote.people) {
+          final t = p.trim();
+          if (t.isNotEmpty) mergedPeople.add(t);
+        }
 
         if (existing != null) {
           if (!_shouldOverwrite(existing.updatedAt, remote.updatedAt)) {
@@ -111,6 +123,9 @@ class CloudSync {
         AppLog.instance.w('云端同步', '归并笔记失败：$e');
       }
     }
+
+    await _mergeList(Prefs.types, Prefs.saveTypes, mergedTypes);
+    await _mergeList(Prefs.people, Prefs.savePeople, mergedPeople);
   }
 
   // ===== 备忘 =====
@@ -150,11 +165,12 @@ class CloudSync {
       final cloudKey = f.$1;
       final json = f.$2;
       try {
-        final existing = await db.memoByRemoteId(_ridFromMemoKey(cloudKey));
+        final rid = _ridFromMemoKey(cloudKey);
+        final existing = await db.memoByRemoteId(rid);
         if (!manual && existing != null && await Prefs.isFailedKey(cloudKey)) {
           continue;
         }
-        final remote = _memoFromJson(json);
+        final remote = _memoFromJson(json, fallbackRid: rid);
         if (remote.remoteId.isEmpty) continue;
 
         if (existing != null) {
@@ -182,6 +198,22 @@ class CloudSync {
     if (cloudUpdatedAt <= 0) return false;
     if (localUpdatedAt > 0 && localUpdatedAt > cloudUpdatedAt) return false;
     return true;
+  }
+
+  /// 把一批新出现的条目合并进本地名单，已有不重复加；没有新条目就不动。
+  static Future<void> _mergeList(
+    Future<List<String>> Function() load,
+    Future<void> Function(List<String>) save,
+    Set<String> incoming,
+  ) async {
+    if (incoming.isEmpty) return;
+    final current = await load();
+    final merged = List<String>.from(current);
+    for (final v in incoming) {
+      final t = v.trim();
+      if (t.isNotEmpty && !merged.contains(t)) merged.add(t);
+    }
+    await save(merged);
   }
 
   static void _keepLocalPhotoPaths(Note old, Note fresh) {
@@ -215,9 +247,10 @@ class CloudSync {
 
   // ===== 解析 =====
 
-  static Note _noteFromJson(Map<String, dynamic> o) {
+  static Note _noteFromJson(Map<String, dynamic> o, {String fallbackRid = ''}) {
     final n = Note();
-    n.remoteId = (o['id'] as String? ?? '');
+    n.remoteId = (o['id'] as String? ?? '').trim();
+    if (n.remoteId.isEmpty) n.remoteId = fallbackRid;
     n.title = (o['title'] as String? ?? '');
     n.location = (o['location'] as String? ?? '');
     n.type = (o['type'] as String? ?? '巡检');
@@ -251,9 +284,10 @@ class CloudSync {
     return n;
   }
 
-  static Memo _memoFromJson(Map<String, dynamic> o) {
+  static Memo _memoFromJson(Map<String, dynamic> o, {String fallbackRid = ''}) {
     final m = Memo();
-    m.remoteId = (o['id'] as String? ?? '');
+    m.remoteId = (o['id'] as String? ?? '').trim();
+    if (m.remoteId.isEmpty) m.remoteId = fallbackRid;
     m.title = (o['title'] as String? ?? '');
     m.body = (o['body'] as String? ?? '');
     m.content = (o['content'] as String? ?? '');

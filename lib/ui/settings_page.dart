@@ -456,15 +456,15 @@ class _SettingsPageState extends State<SettingsPage> {
       case 'types':
         return _cardSection('笔记类型',
             hint: '这里保存的类型，写笔记时会直接出现在类型选择里。',
-            child: const _ListEditor(load: Prefs.types, save: Prefs.saveTypes, hint: '输入类型名称，例如：巡检、报修'));
+            child: const _ListEditor(key: ValueKey('types'), load: Prefs.types, save: Prefs.saveTypes, hint: '输入类型名称，例如：巡检、报修'));
       case 'people':
         return _cardSection('常用人员',
             hint: '这里保存的人，写笔记时可以直接勾选。临时人员可以在笔记编辑页临时添加。',
-            child: const _ListEditor(load: Prefs.people, save: Prefs.savePeople, hint: '输入人员姓名'));
+            child: const _ListEditor(key: ValueKey('people'), load: Prefs.people, save: Prefs.savePeople, hint: '输入人员姓名'));
       case 'locations':
         return _cardSection('位置信息',
             hint: '这里只填关键字和区域名（如百家店、车位、幼儿园、公区），房号车位号不用录。',
-            child: const _ListEditor(load: Prefs.locations, save: Prefs.saveLocations, hint: '例如：百家店、车位、幼儿园、公区'));
+            child: const _ListEditor(key: ValueKey('locations'), load: Prefs.locations, save: Prefs.saveLocations, hint: '例如：百家店、车位、幼儿园、公区'));
       case 'log':
         return _logSection();
       case 'security':
@@ -841,7 +841,7 @@ class _ListEditor extends StatefulWidget {
   final Future<void> Function(List<String>) save;
   final String hint;
 
-  const _ListEditor({required this.load, required this.save, required this.hint});
+  const _ListEditor({super.key, required this.load, required this.save, required this.hint});
 
   @override
   State<_ListEditor> createState() => _ListEditorState();
