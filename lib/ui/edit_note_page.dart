@@ -111,9 +111,9 @@ class _EditNotePageState extends State<EditNotePage> {
     _draftId = await DraftStore.save(draft);
   }
 
-  Future<void> _pickImage(ImageSource source) async {
+  Future<void> _pickFromCamera() async {
     final picked = await ImagePicker().pickImage(
-      source: source,
+      source: ImageSource.camera,
       imageQuality: 85,
       maxWidth: 1600,
     );
@@ -122,6 +122,20 @@ class _EditNotePageState extends State<EditNotePage> {
     setState(() {
       _blocks.add(Block(type: 'image', localPath: path));
     });
+    _scheduleDraftSave();
+  }
+
+  Future<void> _pickFromGallery() async {
+    final picked = await ImagePicker().pickMultiImage(
+      imageQuality: 85,
+      maxWidth: 1600,
+    );
+    if (picked.isEmpty) return;
+    for (final x in picked) {
+      final path = await PhotoStore.persistPicked(x);
+      _blocks.add(Block(type: 'image', localPath: path));
+    }
+    setState(() {});
     _scheduleDraftSave();
   }
 
@@ -150,6 +164,9 @@ class _EditNotePageState extends State<EditNotePage> {
     if (!mounted) return;
     setState(() {
       _typeOptions = types;
+      // 新建且没有草稿要恢复时，默认取排序后的第一项；草稿恢复会用草稿类型。
+      final hasDraft = widget.draftId != null && widget.draftId!.trim().isNotEmpty;
+      if (!_editing && !hasDraft && types.isNotEmpty) _type = types.first;
       if (!_typeOptions.contains(_type)) _typeOptions.add(_type);
     });
     // 人员名单用于渲染复选框，暂存到内存供下方读取
@@ -163,7 +180,7 @@ class _EditNotePageState extends State<EditNotePage> {
     final date = '${_eventTime.year}.${_two(_eventTime.month)}.${_two(_eventTime.day)}';
     final loc = _locationCtrl.text.trim();
     final event = _extractEvent();
-    final prefix = date + (loc.isEmpty ? '' : ' $loc');
+    final prefix = date + (loc.isEmpty ? '' : ' 【$loc】');
     final newTitle = prefix + (event.isEmpty ? '' : ' $event');
     if (_titleCtrl.text != newTitle) {
       _titleCtrl.text = newTitle;
@@ -478,7 +495,7 @@ class _EditNotePageState extends State<EditNotePage> {
             const SizedBox(width: 5),
             Expanded(
               child: OutlinedButton.icon(
-                onPressed: () => _pickImage(ImageSource.camera),
+                onPressed: () => _pickFromCamera(),
                 icon: const Icon(Icons.camera_alt, size: 18),
                 label: buttonLabel('拍照附图'),
               ),
@@ -486,7 +503,7 @@ class _EditNotePageState extends State<EditNotePage> {
             const SizedBox(width: 5),
             Expanded(
               child: OutlinedButton.icon(
-                onPressed: () => _pickImage(ImageSource.gallery),
+                onPressed: () => _pickFromGallery(),
                 icon: const Icon(Icons.photo_library, size: 18),
                 label: buttonLabel('相册附图'),
               ),

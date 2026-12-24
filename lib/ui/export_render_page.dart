@@ -60,12 +60,21 @@ class _ExportRenderPageState extends State<ExportRenderPage> {
             ),
           ),
           Positioned(
-            top: MediaQuery.of(context).padding.top + 12,
+            bottom: MediaQuery.of(context).padding.bottom + 16,
             left: 16,
             right: 16,
-            child: const Text(
-              '正在生成，稍候…',
-              style: TextStyle(color: Colors.grey, fontSize: 13),
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Colors.black87,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: const Text(
+                  '正在生成，稍候…',
+                  style: TextStyle(color: Colors.white, fontSize: 14),
+                ),
+              ),
             ),
           ),
         ],

@@ -65,6 +65,8 @@ class ExportHelper {
         }
         // 图比一页还高、挪不动时，回退理想高度，避免卡住不分页。
         if (end <= y + 1) end = (y + pageH).clamp(0.0, srcH).toDouble();
+        // 兜底：单段不超过一页，免得缩进 PDF 页后上下被挤裁。
+        if (end - y > pageH) end = (y + pageH).clamp(0.0, srcH).toDouble();
       }
       breaks.add(end);
       y = end;

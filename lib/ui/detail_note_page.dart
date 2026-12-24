@@ -218,6 +218,12 @@ class _DetailNotePageState extends State<DetailNotePage> {
           IconButton(
             tooltip: '编辑',
             onPressed: () async {
+              final passed = await PasswordGate.require(
+                context,
+                message: '修改笔记前，请先输入密码。',
+              );
+              if (!passed) return;
+              if (!mounted) return;
               await Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => EditNotePage(note: n)),

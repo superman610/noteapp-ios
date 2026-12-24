@@ -504,9 +504,9 @@ class _MemoEditPageState extends State<MemoEditPage> {
     setState(() {});
   }
 
-  Future<void> _pickImageAfter(int index, ImageSource source) async {
+  Future<void> _pickFromCamera(int index) async {
     final picked = await ImagePicker().pickImage(
-      source: source,
+      source: ImageSource.camera,
       imageQuality: 85,
       maxWidth: 1600,
     );
@@ -515,6 +515,23 @@ class _MemoEditPageState extends State<MemoEditPage> {
     final nb = Block(type: 'image', localPath: path);
     _blocks.insert(index + 1, nb);
     _ctrls[nb] = TextEditingController();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _pickFromGallery(int index) async {
+    final picked = await ImagePicker().pickMultiImage(
+      imageQuality: 85,
+      maxWidth: 1600,
+    );
+    if (picked.isEmpty) return;
+    var at = index + 1;
+    for (final x in picked) {
+      final path = await PhotoStore.persistPicked(x);
+      final nb = Block(type: 'image', localPath: path);
+      _blocks.insert(at, nb);
+      _ctrls[nb] = TextEditingController();
+      at++;
+    }
     if (mounted) setState(() {});
   }
 
@@ -539,7 +556,11 @@ class _MemoEditPageState extends State<MemoEditPage> {
         ),
       ),
     );
-    if (source != null) await _pickImageAfter(index, source);
+    if (source == ImageSource.camera) {
+      await _pickFromCamera(index);
+    } else if (source == ImageSource.gallery) {
+      await _pickFromGallery(index);
+    }
   }
 
   Future<void> _save() async {
