@@ -65,10 +65,49 @@ class _HomePageState extends State<HomePage> {
     await SettingsBackup.autoBackupIfNeeded();
     final r = await CloudSync.sync();
     if (!mounted) return;
-    if ((r['added'] ?? 0) + (r['updated'] ?? 0) > 0) {
-      final notes = await NoteDatabase.instance.all();
-      setState(() => _notes = notes);
+    final changed = (r['added'] ?? 0) + (r['updated'] ?? 0) + (r['purged'] ?? 0);
+    if (changed > 0) {
+      await _reloadLocal();
     }
+  }
+
+  /// 只读本地库刷新界面，不再触发云端同步；子页面返回后用它把别处改动收回来。
+  Future<void> _reloadLocal() async {
+    final notes = await NoteDatabase.instance.all();
+    if (!mounted) return;
+    setState(() => _notes = notes);
+  }
+
+  Future<void> _openSettings() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const SettingsPage()),
+    );
+    _reloadLocal();
+  }
+
+  Future<void> _openDrafts() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const DraftPage()),
+    );
+    _reloadLocal();
+  }
+
+  Future<void> _openStar() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const StarPage()),
+    );
+    _reloadLocal();
+  }
+
+  Future<void> _openMemo() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const MemoListPage()),
+    );
+    _reloadLocal();
   }
 
   Future<void> _refreshAll() async {
@@ -301,10 +340,13 @@ class _HomePageState extends State<HomePage> {
         ),
         IconButton(
           tooltip: '搜索',
-          onPressed: () => Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => const SearchPage()),
-          ),
+          onPressed: () async {
+            await Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const SearchPage()),
+            );
+            _reloadLocal();
+          },
           icon: const Icon(Icons.search),
         ),
         IconButton(
@@ -338,10 +380,7 @@ class _HomePageState extends State<HomePage> {
               title: const Text('设置'),
               onTap: () {
                 Navigator.pop(ctx);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const SettingsPage()),
-                );
+                _openSettings();
               },
             ),
             ListTile(
@@ -349,10 +388,7 @@ class _HomePageState extends State<HomePage> {
               title: const Text('草稿箱'),
               onTap: () {
                 Navigator.pop(ctx);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const DraftPage()),
-                );
+                _openDrafts();
               },
             ),
           ],
@@ -474,10 +510,7 @@ class _HomePageState extends State<HomePage> {
               _bottomItem(
                 icon: Icons.star_border,
                 label: '重点标记',
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const StarPage()),
-                ),
+                onTap: _openStar,
               ),
               FloatingActionButton(
                 onPressed: () => _openEdit(),
@@ -486,10 +519,7 @@ class _HomePageState extends State<HomePage> {
               _bottomItem(
                 icon: Icons.description_outlined,
                 label: '备忘录',
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const MemoListPage()),
-                ),
+                onTap: _openMemo,
               ),
             ],
           ),

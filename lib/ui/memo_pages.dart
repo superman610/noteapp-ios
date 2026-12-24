@@ -49,7 +49,8 @@ class _MemoListPageState extends State<MemoListPage> {
   Future<void> _syncSilent() async {
     final r = await CloudSync.sync();
     if (!mounted) return;
-    if ((r['added'] ?? 0) + (r['updated'] ?? 0) > 0) _reload();
+    final changed = (r['added'] ?? 0) + (r['updated'] ?? 0) + (r['purgedMemos'] ?? 0);
+    if (changed > 0) _reload();
   }
 
   Future<void> _load({bool manual = false}) async {
@@ -62,7 +63,8 @@ class _MemoListPageState extends State<MemoListPage> {
     MemoUploader.retryPending();
     CloudSync.sync(manual: manual).then((r) {
       if (!mounted) return;
-      if ((r['added'] ?? 0) + (r['updated'] ?? 0) > 0) _reload();
+      final changed = (r['added'] ?? 0) + (r['updated'] ?? 0) + (r['purgedMemos'] ?? 0);
+      if (changed > 0) _reload();
     });
   }
 

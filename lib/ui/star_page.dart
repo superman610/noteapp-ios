@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/cloud_delete.dart';
+import '../core/cloud_sync.dart';
 import '../core/password_gate.dart';
 import '../core/share_helper.dart';
 import '../db/note_database.dart';
@@ -30,6 +31,8 @@ class _StarPageState extends State<StarPage> {
   }
 
   Future<void> _load() async {
+    await CloudSync.sync();
+    if (!mounted) return;
     final all = await NoteDatabase.instance.all();
     if (!mounted) return;
     setState(() {
