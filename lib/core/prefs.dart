@@ -61,9 +61,31 @@ class Prefs {
   static const _kPwdHash = 'security_password_hash';
   static const _kRecSalt = 'security_recovery_salt';
   static const _kRecHash = 'security_recovery_hash';
+  static const _kLockOnLaunch = 'security_lock_on_launch';
+  static const _kProtectEdit = 'security_protect_edit';
 
   static Future<bool> hasPassword() async =>
       (await _spRef()).getString(_kPwdHash)?.isNotEmpty ?? false;
+
+  // 进应用时解锁。老用户没存过时：已有密码默认开，没密码默认关。
+  static Future<bool> isLockOnLaunch() async {
+    final sp = await _spRef();
+    if (!sp.containsKey(_kLockOnLaunch)) return hasPassword();
+    return sp.getBool(_kLockOnLaunch) ?? false;
+  }
+
+  // 删除/修改前校验。老用户没存过时：已有密码默认开，没密码默认关。
+  static Future<bool> isProtectEdit() async {
+    final sp = await _spRef();
+    if (!sp.containsKey(_kProtectEdit)) return hasPassword();
+    return sp.getBool(_kProtectEdit) ?? false;
+  }
+
+  static Future<void> setLockOnLaunch(bool v) async =>
+      (await _spRef()).setBool(_kLockOnLaunch, v);
+
+  static Future<void> setProtectEdit(bool v) async =>
+      (await _spRef()).setBool(_kProtectEdit, v);
 
   static Future<void> setPassword(String password) async {
     final sp = await _spRef();
@@ -102,6 +124,8 @@ class Prefs {
     for (final k in [_kPwdSalt, _kPwdHash, _kRecSalt, _kRecHash]) {
       await sp.remove(k);
     }
+    await sp.setBool(_kLockOnLaunch, false);
+    await sp.setBool(_kProtectEdit, false);
   }
 
   static Future<bool> _verify(
@@ -129,6 +153,8 @@ class Prefs {
       'passwordSalt': sp.getString(_kPwdSalt) ?? '',
       'recoveryHash': sp.getString(_kRecHash) ?? '',
       'recoverySalt': sp.getString(_kRecSalt) ?? '',
+      'lockOnLaunch': (await isLockOnLaunch()) ? '1' : '0',
+      'protectEdit': (await isProtectEdit()) ? '1' : '0',
     };
   }
 
@@ -148,6 +174,8 @@ class Prefs {
     await sp.setString(_kPwdSalt, pwdSalt);
     await sp.setString(_kRecHash, o['recoveryHash'] as String? ?? '');
     await sp.setString(_kRecSalt, o['recoverySalt'] as String? ?? '');
+    await sp.setBool(_kLockOnLaunch, o['lockOnLaunch'] != '0');
+    await sp.setBool(_kProtectEdit, o['protectEdit'] != '0');
   }
 
   // ===== 标题模型 =====

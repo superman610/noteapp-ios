@@ -34,6 +34,8 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _loaded = false;
   bool _hasPassword = false;
   bool _hasRecoveryCode = false;
+  bool _lockOnLaunch = false;
+  bool _protectEdit = false;
 
   bool _autoBackupEnabled = false;
   bool _backupBusy = false;
@@ -74,6 +76,8 @@ class _SettingsPageState extends State<SettingsPage> {
     _llmPrompt.text = await Prefs.llmPrompt();
     _hasPassword = await Prefs.hasPassword();
     _hasRecoveryCode = await Prefs.hasRecoveryCode();
+    _lockOnLaunch = await Prefs.isLockOnLaunch();
+    _protectEdit = await Prefs.isProtectEdit();
     _autoBackupEnabled = await Prefs.autoBackupEnabled();
     if (!mounted) return;
     setState(() => _loaded = true);
@@ -326,16 +330,49 @@ class _SettingsPageState extends State<SettingsPage> {
     return null;
   }
 
-  Future<void> _setupPassword() async {
+  /// 确保已有密码；没有就走设置流程（同时生成找回码）。成功返回 true。
+  Future<bool> _ensurePassword() async {
+    if (await Prefs.hasPassword()) return true;
     final pwd = await _twoPasswordDialog('设置操作密码');
-    if (pwd == null) return;
+    if (pwd == null) return false;
     await Prefs.setPassword(pwd);
     final code = await Prefs.generateRecoveryCode();
+    await Prefs.setLockOnLaunch(true);
+    await Prefs.setProtectEdit(true);
     if (mounted) await PasswordGate.showRecoveryCodeDialog(context, code);
     if (mounted) setState(() {
       _hasPassword = true;
       _hasRecoveryCode = true;
+      _lockOnLaunch = true;
+      _protectEdit = true;
     });
+    return true;
+  }
+
+  Future<void> _onToggleLaunch(bool v) async {
+    if (v) {
+      if (!await _ensurePassword()) {
+        if (mounted) setState(() {});
+        return;
+      }
+      await Prefs.setLockOnLaunch(true);
+    } else {
+      await Prefs.setLockOnLaunch(false);
+    }
+    if (mounted) setState(() => _lockOnLaunch = v);
+  }
+
+  Future<void> _onToggleEdit(bool v) async {
+    if (v) {
+      if (!await _ensurePassword()) {
+        if (mounted) setState(() {});
+        return;
+      }
+      await Prefs.setProtectEdit(true);
+    } else {
+      await Prefs.setProtectEdit(false);
+    }
+    if (mounted) setState(() => _protectEdit = v);
   }
 
   Future<void> _changePassword() async {
@@ -354,6 +391,8 @@ class _SettingsPageState extends State<SettingsPage> {
     if (mounted) setState(() {
       _hasPassword = false;
       _hasRecoveryCode = false;
+      _lockOnLaunch = false;
+      _protectEdit = false;
     });
   }
 
@@ -675,6 +714,32 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  Widget _switchRow({
+    required bool value,
+    required String title,
+    required String desc,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                const SizedBox(height: 2),
+                Text(desc, style: const TextStyle(fontSize: 12, color: kTextSub)),
+              ],
+            ),
+          ),
+          Switch(value: value, onChanged: onChanged),
+        ],
+      ),
+    );
+  }
+
   Widget _securitySection() {
     return Card(
       elevation: 1,
@@ -687,27 +752,24 @@ class _SettingsPageState extends State<SettingsPage> {
             const Text('安全密码', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
             const Padding(
               padding: EdgeInsets.only(top: 6),
-              child: Text('设置密码后，删除或修改笔记前都要先输入密码，防止误删、误改。设置密码时会生成一组 8 位找回码，忘记密码时可以用它重置。',
+              child: Text('两道密码可以分别开关：进应用解锁管的是打开 App 这一步，删改校验管的是删除、修改笔记或备忘这一步。两道共用同一套密码；设置密码时会生成一组 8 位找回码，忘记密码时可以用它重置。',
                   style: TextStyle(fontSize: 12, color: kTextSub)),
             ),
-            const SizedBox(height: 10),
-            Text(_hasPassword ? '已开启密码保护' : '还没设置密码。',
-                style: const TextStyle(fontSize: 13, color: kTextSub)),
             const SizedBox(height: 12),
-            if (!_hasPassword) ...[
-              const Text('设置密码（至少 4 位）', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                height: 48,
-                child: FilledButton(onPressed: _setupPassword, child: const Text('设置密码', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold))),
-              ),
-              const Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: Text('点“设置密码”后会弹出找回码，只显示这一次，请抄下来或截图保存。',
-                    style: TextStyle(fontSize: 12, color: kTextSub)),
-              ),
-            ] else ...[
+            _switchRow(
+              value: _lockOnLaunch,
+              title: '进应用时解锁',
+              desc: '打开工作笔记前需要先输入密码。',
+              onChanged: _onToggleLaunch,
+            ),
+            _switchRow(
+              value: _protectEdit,
+              title: '删改笔记前校验',
+              desc: '删除或修改笔记、备忘前需要先输入密码。',
+              onChanged: _onToggleEdit,
+            ),
+            const SizedBox(height: 10),
+            if (_hasPassword) ...[
               Wrap(
                 spacing: 10,
                 runSpacing: 10,
@@ -716,13 +778,16 @@ class _SettingsPageState extends State<SettingsPage> {
                   OutlinedButton(onPressed: _regenRecoveryCode, child: const Text('生成找回码')),
                   OutlinedButton(
                     onPressed: _clearPassword,
-                    child: const Text('关闭密码保护', style: TextStyle(color: Colors.red)),
+                    child: const Text('关闭全部保护', style: TextStyle(color: Colors.red)),
                   ),
                 ],
               ),
               const SizedBox(height: 10),
               Text(_hasRecoveryCode ? '找回码已生成，请务必保存。' : '还没有找回码，建议现在生成。',
                   style: const TextStyle(fontSize: 12, color: kTextSub)),
+            ] else ...[
+              const Text('打开上面任一开关，先设置密码并把找回码保存好。',
+                  style: TextStyle(fontSize: 12, color: kTextSub)),
             ],
           ],
         ),

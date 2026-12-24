@@ -128,7 +128,8 @@ class _HomeGateState extends State<HomeGate> {
   }
 
   Future<void> _check() async {
-    final need = await Prefs.hasPassword();
+    final hasPwd = await Prefs.hasPassword();
+    final need = hasPwd && await Prefs.isLockOnLaunch();
     if (!mounted) return;
     if (!need) {
       setState(() => _unlocked = true);
@@ -137,6 +138,7 @@ class _HomeGateState extends State<HomeGate> {
     final ok = await PasswordGate.require(
       context,
       message: '进入应用前，请先输入密码。',
+      checkEditProtect: false,
     );
     if (!mounted) return;
     setState(() => _unlocked = ok);

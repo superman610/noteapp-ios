@@ -13,8 +13,10 @@ class PasswordGate {
     BuildContext context, {
     String message = '删除或修改笔记前，请先输入密码。',
     bool showForgot = true,
+    bool checkEditProtect = true,
   }) async {
     if (!await Prefs.hasPassword()) return true;
+    if (checkEditProtect && !await Prefs.isProtectEdit()) return true;
     if (!context.mounted) return false;
     return _passwordDialog(context, message, showForgot);
   }
