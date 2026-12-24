@@ -126,6 +126,10 @@ class CloudSync {
 
     await _mergeList(Prefs.types, Prefs.saveTypes, mergedTypes);
     await _mergeList(Prefs.people, Prefs.savePeople, mergedPeople);
+
+    // 另一台设备删掉的笔记，云端清单里已经没有了；本机已上传的残留记录跟着清掉。
+    final purged = await _pruneMissingNotes(byRid.keys.toSet());
+    if (purged > 0) result['purged'] = (result['purged'] ?? 0) + purged;
   }
 
   // ===== 备忘 =====
@@ -189,6 +193,44 @@ class CloudSync {
         AppLog.instance.w('云端同步', '归并备忘失败：$e');
       }
     }
+
+    // 云端已删除的备忘，本机残留记录跟着清掉。
+    final purgedMemos = await _pruneMissingMemos(byRid.keys.toSet());
+    if (purgedMemos > 0) {
+      result['purgedMemos'] = (result['purgedMemos'] ?? 0) + purgedMemos;
+    }
+  }
+
+  // ===== 本地残留清理 =====
+
+  /// 云端清单里已经没有的已上传笔记，删掉本机残留；草稿、待上传、上传失败的不动。
+  static Future<int> _pruneMissingNotes(Set<String> cloudRids) async {
+    final db = NoteDatabase.instance;
+    var purged = 0;
+    for (final n in await db.all()) {
+      if (n.status != 2) continue;
+      final rid = n.remoteId.trim();
+      if (rid.isEmpty || cloudRids.contains(rid)) continue;
+      await db.delete(n.id);
+      AppLog.instance.i('云端同步', '云端已删除，本地一并清理笔记：${n.title}');
+      purged++;
+    }
+    return purged;
+  }
+
+  /// 云端已删除的备忘，本机残留记录跟着清掉。
+  static Future<int> _pruneMissingMemos(Set<String> cloudRids) async {
+    final db = NoteDatabase.instance;
+    var purged = 0;
+    for (final m in await db.allMemos()) {
+      if (m.status != 2) continue;
+      final rid = m.remoteId.trim();
+      if (rid.isEmpty || cloudRids.contains(rid)) continue;
+      await db.deleteMemo(m.id);
+      AppLog.instance.i('云端同步', '云端已删除，本地一并清理备忘：${m.title}');
+      purged++;
+    }
+    return purged;
   }
 
   // ===== 归并规则 =====
