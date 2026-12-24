@@ -10,8 +10,8 @@ class ExportRenderPage extends StatefulWidget {
   /// 要截进图里的内容。
   final Widget Function(BuildContext) builder;
 
-  /// 截图前把离屏图层交回，供外部测量各内容块位置。
-  final void Function(RenderRepaintBoundary boundary)? onBoundary;
+  /// 截图前把离屏图层交回，供外部测量各内容块位置；可异步返回，页面会等它完成。
+  final Future<void> Function(RenderRepaintBoundary boundary)? onBoundary;
 
   const ExportRenderPage({super.key, required this.builder, this.onBoundary});
 
@@ -39,7 +39,7 @@ class _ExportRenderPageState extends State<ExportRenderPage> {
       if (mounted) Navigator.of(context).pop();
       return;
     }
-    widget.onBoundary?.call(ro);
+    await widget.onBoundary?.call(ro);
     final img = await ro.toImage(pixelRatio: 3.0);
     final data = await img.toByteData(format: ui.ImageByteFormat.png);
     _finished = true;

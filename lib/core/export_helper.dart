@@ -26,6 +26,44 @@ class ImageSpan {
   const ImageSpan(this.top, this.bottom);
 }
 
+/// 导出 PDF 用的一个独立内容块。
+/// 文字块离屏截成位图（绕开中文字体）；图片块直接用高清原图，整块摆放、整块翻页。
+class PdfBlock {
+  final bool isImage;
+
+  /// 文字块：离屏截好的位图字节，以及在离屏列宽下的逻辑高度。
+  Uint8List? png;
+  double logicalH;
+
+  /// 图片块：高清原图文件、原图尺寸。
+  final File? file;
+  final Size? srcSize;
+
+  /// 图片下方图注的位图和逻辑高度（可空）。
+  Uint8List? captionPng;
+  double captionLogicalH;
+
+  /// 离屏里对应文字部件的定位键，截图后回填位图。
+  final GlobalKey? key;
+  final GlobalKey? captionKey;
+
+  PdfBlock.text(this.key, {this.logicalH = 0})
+      : isImage = false,
+        file = null,
+        srcSize = null,
+        captionPng = null,
+        captionLogicalH = 0,
+        captionKey = null;
+
+  PdfBlock.image(this.file, this.srcSize, this.captionKey,
+      {this.captionLogicalH = 0})
+      : isImage = true,
+        png = null,
+        logicalH = 0,
+        captionPng = null,
+        key = null;
+}
+
 
 /// 导出长图 / PDF：把笔记或备忘整段内容先在隔离图层里排好，整页截成一张图，
 /// 文字由 Flutter 引擎用系统字体渲染，不另外嵌字体；图片取高清本地文件。
@@ -231,6 +269,235 @@ class ExportHelper {
     );
   }
 
+  // ===== PDF 流式排版专用：块构造与离屏部件 =====
+
+  static List<PdfBlock> _notePdfBlocks(Note n, Map<Block, File> imgs,
+      Map<Block, Size> sizes) {
+    final blocks = <PdfBlock>[];
+    blocks.add(PdfBlock.text(GlobalKey())); // 标题
+    blocks.add(PdfBlock.text(GlobalKey())); // 信息行
+
+    var hasText = false;
+    for (final b in n.blocks) {
+      if (b.isImage) {
+        final f = imgs[b];
+        final size = sizes[b];
+        if (f == null || size == null) continue;
+        final capKey = b.text.trim().isEmpty ? null : GlobalKey();
+        blocks.add(PdfBlock.image(f, size, capKey));
+      } else {
+        final t = b.text.trim();
+        if (t.isEmpty) continue;
+        hasText = true;
+        blocks.add(PdfBlock.text(GlobalKey()));
+      }
+    }
+    if (!hasText && n.body.trim().isNotEmpty) {
+      blocks.add(PdfBlock.text(GlobalKey()));
+    }
+    return blocks;
+  }
+
+  static Widget _notePdfWidget(Note n, Map<Block, File> imgs,
+      Map<Block, Size> sizes, List<PdfBlock> blocks, double w) {
+    final children = <Widget>[
+      RepaintBoundary(
+        key: blocks[0].key,
+        child: Text(
+            n.title.trim().isEmpty ? '（无标题）' : n.title,
+            style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: _kTitle,
+                height: 1.3)),
+      ),
+      const SizedBox(height: 10),
+      RepaintBoundary(
+        key: blocks[1].key,
+        child: Text(metaLine(n),
+            style: const TextStyle(
+                fontSize: 13, color: _kMeta, height: 1.4)),
+      ),
+      const SizedBox(height: 18),
+    ];
+
+    var hasText = false;
+    var bi = 2;
+    for (final b in n.blocks) {
+      if (b.isImage) {
+        final f = imgs[b];
+        final size = sizes[b];
+        if (f == null || size == null) continue;
+        final blk = blocks[bi++];
+        final ratio = size.height / (size.width == 0 ? 1 : size.width);
+        var h = w * ratio;
+        const maxH = 1400 / 3;
+        if (h > maxH) h = maxH;
+        final col = <Widget>[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Image.file(f, width: w, height: h, fit: BoxFit.fitWidth),
+          ),
+        ];
+        if (blk.captionKey != null) {
+          col.add(Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: RepaintBoundary(
+              key: blk.captionKey,
+              child: Text(b.text.trim(),
+                  style: const TextStyle(
+                      fontSize: 12, color: _kMeta, height: 1.4)),
+            ),
+          ));
+        }
+        col.add(const SizedBox(height: 16));
+        children.add(Column(
+            crossAxisAlignment: CrossAxisAlignment.start, children: col));
+      } else {
+        final t = b.text.trim();
+        if (t.isEmpty) continue;
+        hasText = true;
+        final blk = blocks[bi++];
+        children.add(Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: RepaintBoundary(
+            key: blk.key,
+            child: Text(t,
+                style: const TextStyle(
+                    fontSize: 15, color: _kBody, height: 1.55)),
+          ),
+        ));
+      }
+    }
+    if (!hasText && n.body.trim().isNotEmpty) {
+      final blk = blocks[bi++];
+      children.add(RepaintBoundary(
+        key: blk.key,
+        child: Text(n.body.trim(),
+            style: const TextStyle(fontSize: 15, color: _kBody, height: 1.55)),
+      ));
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+    );
+  }
+
+  static List<PdfBlock> _memoPdfBlocks(Memo m, Map<Block, File> imgs,
+      Map<Block, Size> sizes) {
+    final blocks = <PdfBlock>[];
+    final title = m.title.trim();
+    if (title.isNotEmpty) {
+      blocks.add(PdfBlock.text(GlobalKey()));
+      final meta = _fmtTime(m.createdAt);
+      if (meta.isNotEmpty) blocks.add(PdfBlock.text(GlobalKey()));
+    }
+    for (final b in m.blocks) {
+      if (b.isImage) {
+        final f = imgs[b];
+        final size = sizes[b];
+        if (f == null || size == null) continue;
+        final capKey = b.text.trim().isEmpty ? null : GlobalKey();
+        blocks.add(PdfBlock.image(f, size, capKey));
+      } else {
+        final t = b.text.trim();
+        if (t.isEmpty) continue;
+        blocks.add(PdfBlock.text(GlobalKey()));
+      }
+    }
+    if (m.blocks.isEmpty && m.body.trim().isNotEmpty) {
+      blocks.add(PdfBlock.text(GlobalKey()));
+    }
+    return blocks;
+  }
+
+  static Widget _memoPdfWidget(Memo m, Map<Block, File> imgs,
+      Map<Block, Size> sizes, List<PdfBlock> blocks, double w) {
+    final children = <Widget>[];
+    var bi = 0;
+    final title = m.title.trim();
+    if (title.isNotEmpty) {
+      children.add(RepaintBoundary(
+        key: blocks[bi++].key,
+        child: Text(title,
+            style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: _kTitle,
+                height: 1.3)),
+      ));
+      children.add(const SizedBox(height: 10));
+      final meta = _fmtTime(m.createdAt);
+      if (meta.isNotEmpty) {
+        children.add(RepaintBoundary(
+          key: blocks[bi++].key,
+          child: Text(meta,
+              style: const TextStyle(fontSize: 13, color: _kMeta, height: 1.4)),
+        ));
+        children.add(const SizedBox(height: 16));
+      }
+    }
+    for (final b in m.blocks) {
+      if (b.isImage) {
+        final f = imgs[b];
+        final size = sizes[b];
+        if (f == null || size == null) continue;
+        final blk = blocks[bi++];
+        final ratio = size.height / (size.width == 0 ? 1 : size.width);
+        var h = w * ratio;
+        const maxH = 1400 / 3;
+        if (h > maxH) h = maxH;
+        final col = <Widget>[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Image.file(f, width: w, height: h, fit: BoxFit.fitWidth),
+          ),
+        ];
+        if (blk.captionKey != null) {
+          col.add(Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: RepaintBoundary(
+              key: blk.captionKey,
+              child: Text(b.text.trim(),
+                  style: const TextStyle(
+                      fontSize: 12, color: _kMeta, height: 1.4)),
+            ),
+          ));
+        }
+        col.add(const SizedBox(height: 16));
+        children.add(Column(
+            crossAxisAlignment: CrossAxisAlignment.start, children: col));
+      } else {
+        final t = b.text.trim();
+        if (t.isEmpty) continue;
+        final blk = blocks[bi++];
+        children.add(Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: RepaintBoundary(
+            key: blk.key,
+            child: Text(t,
+                style: const TextStyle(
+                    fontSize: 15, color: _kBody, height: 1.55)),
+          ),
+        ));
+      }
+    }
+    if (m.blocks.isEmpty && m.body.trim().isNotEmpty) {
+      final blk = blocks[bi++];
+      children.add(RepaintBoundary(
+        key: blk.key,
+        child: Text(m.body.trim(),
+            style: const TextStyle(fontSize: 15, color: _kBody, height: 1.55)),
+      ));
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+    );
+  }
+
   static Widget _memoBody(Memo m, Map<Block, File> imgs,
       Map<Block, Size> sizes, double contentWidth, List<GlobalKey> imageKeys) {
     final children = <Widget>[];
@@ -282,7 +549,7 @@ class ExportHelper {
 
   static Future<Uint8List?> _renderPng(
       BuildContext context, Widget Function(double) builder,
-      {void Function(RenderRepaintBoundary boundary)? onBoundary}) {
+      {Future<void> Function(RenderRepaintBoundary boundary)? onBoundary}) {
     final width = MediaQuery.sizeOf(context).width - 32;
     return Navigator.of(context).push<Uint8List>(MaterialPageRoute(
       builder: (_) => ExportRenderPage(
@@ -321,42 +588,104 @@ class ExportHelper {
     return _saveJpeg(png, 'memo_${m.remoteId.isEmpty ? m.id : m.remoteId}');
   }
 
-  /// 把整张大图按 A4 纵向切成若干页，每页一张图放进 PDF；PDF 里全是图片，
-  /// 不另嵌中文字体，避免中文乱码。分段点避开照片，不把单张照片切开。
-  static Future<File> _savePdf(
-      Uint8List png, String name, List<ImageSpan> images) async {
-    final src = img.decodeImage(png);
-    if (src == null) throw Exception('图片解码失败');
+  /// 单个块在 PDF 里占的高度（pt）。offW 是离屏列宽（逻辑像素），用于把文字/图注
+  /// 的逻辑高度换算到 PDF 宽度下。图片高度按原图宽高比，整页放不下就压到一页内。
+  static double _blockPdfHeight(
+      PdfBlock b, double availW, double availH, double offW) {
+    if (b.isImage) {
+      final ratio = (b.srcSize == null || b.srcSize!.width == 0)
+          ? 1.0
+          : b.srcSize!.height / b.srcSize!.width;
+      var imgH = availW * ratio;
+      final maxImgH = availH - 20;
+      if (imgH > maxImgH) imgH = maxImgH;
+      var capH = 0.0;
+      if (b.captionPng != null && b.captionLogicalH > 0) {
+        capH = availW * b.captionLogicalH / offW;
+      }
+      return imgH + capH + 6;
+    }
+    if (b.logicalH <= 0) return 0;
+    return availW * b.logicalH / offW;
+  }
+
+  /// 按页可用高度把块分到各页；块整块进页，图片不会被跨页切开。
+  static List<List<PdfBlock>> paginateBlocks(
+      List<PdfBlock> blocks, double availW, double availH, double offW) {
+    const gap = 10.0;
+    final pages = <List<PdfBlock>>[];
+    var cur = <PdfBlock>[];
+    var used = 0.0;
+    for (final b in blocks) {
+      final h = _blockPdfHeight(b, availW, availH, offW);
+      if (h <= 0) continue;
+      if (used + h > availH && cur.isNotEmpty) {
+        pages.add(cur);
+        cur = <PdfBlock>[];
+        used = 0;
+      }
+      cur.add(b);
+      used += h + gap;
+    }
+    if (cur.isNotEmpty) pages.add(cur);
+    return pages;
+  }
+
+  /// 流式摆放生成 PDF：逐块排版，图片整块翻页，不再把整页长截图下刀切片。
+  static Future<File> _savePdfBlocks(
+      List<PdfBlock> blocks, String name, double offW) async {
     final doc = pw.Document();
     const fmt = PdfPageFormat.a4;
     const margin = 36.0;
     final availW = fmt.width - margin * 2;
     final availH = fmt.height - margin * 2;
-    final scale = availW / src.width;
-    // 一页能放下的原图高度（和整图同一坐标系）。
-    final pageH = availH / scale;
-    final breaks = computeBreaks(src.height.toDouble(), pageH, images);
+    const gap = 10.0;
 
-    for (var i = 0; i < breaks.length; i++) {
-      final y0 = i == 0 ? 0.0 : breaks[i - 1];
-      final h = breaks[i] - y0;
-      final piece = img.copyCrop(src,
-          x: 0, y: y0.round(), width: src.width, height: h.round());
-      final pieceBytes = img.encodeJpg(piece, quality: 90);
-      doc.addPage(
-        pw.Page(
-          pageFormat: fmt,
-          margin: const pw.EdgeInsets.all(margin),
-          build: (ctx) => pw.Center(
-            child: pw.Image(
-              pw.MemoryImage(pieceBytes),
-              width: availW,
-              fit: pw.BoxFit.fitWidth,
-            ),
-          ),
-        ),
-      );
+    final pages = paginateBlocks(blocks, availW, availH, offW);
+
+    for (final plist in pages) {
+      final children = <pw.Widget>[];
+      for (final b in plist) {
+        if (b.isImage) {
+          final bytes = await b.file!.readAsBytes();
+          final ratio = (b.srcSize == null || b.srcSize!.width == 0)
+              ? 1.0
+              : b.srcSize!.height / b.srcSize!.width;
+          var imgH = availW * ratio;
+          final maxImgH = availH - 20;
+          if (imgH > maxImgH) imgH = maxImgH;
+          final col = <pw.Widget>[
+            pw.Image(pw.MemoryImage(bytes),
+                width: availW, height: imgH, fit: pw.BoxFit.fitWidth),
+          ];
+          if (b.captionPng != null && b.captionLogicalH > 0) {
+            final capH = availW * b.captionLogicalH / offW;
+            col.add(pw.SizedBox(height: 4));
+            col.add(pw.Image(pw.MemoryImage(b.captionPng!),
+                width: availW, height: capH, fit: pw.BoxFit.fitWidth));
+          }
+          children.add(pw.Container(
+              margin: const pw.EdgeInsets.only(bottom: gap),
+              child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: col)));
+        } else if (b.png != null && b.logicalH > 0) {
+          final h = availW * b.logicalH / offW;
+          children.add(pw.Container(
+              margin: const pw.EdgeInsets.only(bottom: gap),
+              child: pw.Image(pw.MemoryImage(b.png!),
+                  width: availW, height: h, fit: pw.BoxFit.fitWidth)));
+        }
+      }
+      doc.addPage(pw.Page(
+        pageFormat: fmt,
+        margin: const pw.EdgeInsets.all(margin),
+        build: (ctx) => pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: children),
+      ));
     }
+
     final bytes = await doc.save();
     final tmp = await getTemporaryDirectory();
     final file = File(p.join(tmp.path, '$name.pdf'));
@@ -364,36 +693,66 @@ class ExportHelper {
     return file;
   }
 
-  /// 导出一条笔记的 PDF。
+  /// 离屏遍历各文字/图注部件，截成位图并回填块，记下离屏列宽下的逻辑高度。
+  static Future<void> _capturePdfBlocks(
+      List<PdfBlock> blocks, double pixelRatio) async {
+    for (final blk in blocks) {
+      if (blk.isImage) {
+        if (blk.captionKey != null) {
+          final ro = blk.captionKey?.currentContext?.findRenderObject();
+          if (ro is RenderRepaintBoundary) {
+            final img = await ro.toImage(pixelRatio: pixelRatio);
+            final data = await img.toByteData(format: ui.ImageByteFormat.png);
+            blk.captionPng = data?.buffer.asUint8List();
+            blk.captionLogicalH = ro.size.height;
+          }
+        }
+      } else {
+        final ro = blk.key?.currentContext?.findRenderObject();
+        if (ro is RenderRepaintBoundary) {
+          final img = await ro.toImage(pixelRatio: pixelRatio);
+          final data = await img.toByteData(format: ui.ImageByteFormat.png);
+          blk.png = data?.buffer.asUint8List();
+          blk.logicalH = ro.size.height;
+        }
+      }
+    }
+  }
+
+  /// 导出一条笔记的 PDF（流式排版，图片整块翻页）。
   static Future<File> exportNotePdf(BuildContext context, Note n) async {
     n = await resolveWithCloud(n);
     final imgs = await _prepareImages(n.blocks);
     final sizes = await _imageSizes(imgs);
-    final imageKeys = <GlobalKey>[];
-    List<ImageSpan> spans = const [];
+    final blocks = _notePdfBlocks(n, imgs, sizes);
+    double offW = 0;
     final png = await _renderPng(
       context,
-      (w) => _noteBody(n, imgs, sizes, w, imageKeys),
-      onBoundary: (boundary) =>
-          spans = measureSpans(boundary, imageKeys, _pixelRatio),
+      (w) {
+        offW = w;
+        return _notePdfWidget(n, imgs, sizes, blocks, w);
+      },
+      onBoundary: (_) => _capturePdfBlocks(blocks, _pixelRatio),
     );
     if (png == null) throw Exception('生成 PDF 失败');
-    return _savePdf(png, 'note_${n.remoteId.isEmpty ? n.id : n.remoteId}', spans);
+    return _savePdfBlocks(blocks, 'note_${n.remoteId.isEmpty ? n.id : n.remoteId}', offW);
   }
 
-  /// 导出一条备忘的 PDF。
+  /// 导出一条备忘的 PDF（流式排版，图片整块翻页）。
   static Future<File> exportMemoPdf(BuildContext context, Memo m) async {
     final imgs = await _prepareImages(m.blocks);
     final sizes = await _imageSizes(imgs);
-    final imageKeys = <GlobalKey>[];
-    List<ImageSpan> spans = const [];
+    final blocks = _memoPdfBlocks(m, imgs, sizes);
+    double offW = 0;
     final png = await _renderPng(
       context,
-      (w) => _memoBody(m, imgs, sizes, w, imageKeys),
-      onBoundary: (boundary) =>
-          spans = measureSpans(boundary, imageKeys, _pixelRatio),
+      (w) {
+        offW = w;
+        return _memoPdfWidget(m, imgs, sizes, blocks, w);
+      },
+      onBoundary: (_) => _capturePdfBlocks(blocks, _pixelRatio),
     );
     if (png == null) throw Exception('生成 PDF 失败');
-    return _savePdf(png, 'memo_${m.remoteId.isEmpty ? m.id : m.remoteId}', spans);
+    return _savePdfBlocks(blocks, 'memo_${m.remoteId.isEmpty ? m.id : m.remoteId}', offW);
   }
 }

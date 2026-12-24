@@ -3,6 +3,8 @@ import 'package:noteapp/core/export_helper.dart';
 import 'package:image/image.dart' as img;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'dart:io';
+import 'dart:ui' show Size;
 
 void main() {
   test('分段点避开照片：不把单张照片切开', () {
@@ -104,5 +106,45 @@ void main() {
 
     final out = await doc.save();
     expect(out.isNotEmpty, isTrue);
+  });
+
+  test('流式分页：图片整块进页，放不下的文字翻到下一页，不切开图', () {
+    final tmp = File('${Directory.systemTemp.path}/pdf_block.jpg')
+      ..writeAsBytesSync([1, 2, 3]);
+    const availW = 523.0;
+    const availH = 770.0;
+    const offW = 361.0;
+
+    // 1080x1440 的图，PDF 里约 697 高，占掉第一页大半。
+    final imgBlock = PdfBlock.image(tmp, const Size(1080, 1440), null);
+    // 一段文字，离屏高 200，PDF 里约 290 高，第一页剩余放不下。
+    final textBlock = PdfBlock.text(null);
+    textBlock.logicalH = 200;
+
+    final pages = ExportHelper.paginateBlocks(
+        [imgBlock, textBlock], availW, availH, offW);
+
+    expect(pages.length, 2);
+    // 第一页只有这张图，图没有被拆到两页。
+    expect(pages[0].length, 1);
+    expect(pages[0].first.isImage, isTrue);
+    // 文字整块在第二页。
+    expect(pages[1].length, 1);
+    expect(pages[1].first.isImage, isFalse);
+  });
+
+  test('流式分页：超高图片压到一页高度内，仍然整块放一页', () {
+    final tmp = File('${Directory.systemTemp.path}/pdf_tall.jpg')
+      ..writeAsBytesSync([1, 2, 3]);
+    const availW = 523.0;
+    const availH = 770.0;
+    const offW = 361.0;
+
+    // 1080x3000 超高图，未压约 1453 高，压到整页上限 750。
+    final tall = PdfBlock.image(tmp, const Size(1080, 3000), null);
+    final pages = ExportHelper.paginateBlocks([tall], availW, availH, offW);
+
+    expect(pages.length, 1);
+    expect(pages[0].first.isImage, isTrue);
   });
 }
