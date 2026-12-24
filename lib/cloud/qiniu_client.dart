@@ -311,10 +311,13 @@ class QiniuClient {
 
     AppLog.instance.i('七牛删除', '开始删除云端文件：$key');
     final uri = Uri.parse('https://rs.qiniu.com$path');
-    final resp = await http.delete(uri, headers: {
-      'Authorization': 'QBox $token',
-      'Content-Type': 'application/x-www-form-urlencoded',
-    });
+    // 七牛删除接口官方要求 POST（与列举的 GET 不同），不能用 DELETE。
+    final resp = await http.post(uri,
+        headers: {
+          'Authorization': 'QBox $token',
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: '');
     final code = resp.statusCode;
     if (code != 200 && code != 404) {
       AppLog.instance.e('七牛删除', '删除失败：$key，HTTP $code，返回：${resp.body}');

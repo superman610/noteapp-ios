@@ -381,7 +381,10 @@ class _SettingsPageState extends State<SettingsPage> {
                 color: kPageBackground,
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.all(14),
+                  child: KeyedSubtree(
+                  key: ValueKey(_section),
                   child: _buildSection(),
+                ),
                 ),
               ),
             ),
