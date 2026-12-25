@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -29,9 +30,38 @@ class _ExportRenderPageState extends State<ExportRenderPage> {
     SchedulerBinding.instance.addPostFrameCallback((_) => _capture());
   }
 
+  /// 收集离屏里所有图片，等它们解码完成；已经在缓存里的会立即回调。
+  /// 最多等 3 秒，超时就先截，避免一直卡住。
+  Future<bool> _waitForImages() async {
+    final completer = Completer<bool>();
+    var pending = 0;
+    void onDone() {
+      if (pending <= 0) return;
+      pending--;
+      if (pending == 0) completer.complete(true);
+    }
+
+    _key.currentContext?.visitChildElements((el) {
+      final w = el.widget;
+      if (w is Image) {
+        pending++;
+        final stream = w.image.resolve(const ImageConfiguration());
+        stream.addListener(ImageStreamListener(
+          (_, __) => onDone(),
+          onError: (_, __) => onDone(),
+        ));
+      }
+    });
+
+    if (pending == 0) return true;
+    return completer.future
+        .timeout(const Duration(seconds: 3), onTimeout: () => true);
+  }
+
   Future<void> _capture() async {
-    // 等一帧先把布局摆好，再留点时间让本地图片解码出来，避免截到灰块。
-    await Future.delayed(const Duration(milliseconds: 500));
+    // 等图片解码完成，最后留一帧把图画上，避免截到空图或灰块。
+    await _waitForImages();
+    await Future.delayed(const Duration(milliseconds: 100));
     if (!mounted || _finished) return;
     final ro = _key.currentContext?.findRenderObject();
     if (ro is! RenderRepaintBoundary) {
@@ -56,7 +86,11 @@ class _ExportRenderPageState extends State<ExportRenderPage> {
           SingleChildScrollView(
             child: RepaintBoundary(
               key: _key,
-              child: Builder(builder: widget.builder),
+              // 截图层先铺一层白底，否则离屏透明背景截出来会被填成黑底。
+              child: Container(
+                color: Colors.white,
+                child: Builder(builder: widget.builder),
+              ),
             ),
           ),
           Positioned(

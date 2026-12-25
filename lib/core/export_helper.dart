@@ -174,11 +174,13 @@ class ExportHelper {
   }
 
   /// 把图文块里还在的图片都取到本地，记下原始宽高，供离屏排版定尺寸。
+  /// 高清取不到时回退小图档，别因为一张高清没下成就把这张图整个丢掉。
   static Future<Map<Block, File>> _prepareImages(List<Block> blocks) async {
     final out = <Block, File>{};
     for (final b in blocks) {
       if (!b.isImage) continue;
-      final f = await PhotoCache.ensureLocal(b, forceHd: true);
+      var f = await PhotoCache.ensureLocal(b, forceHd: true);
+      f ??= await PhotoCache.ensureLocal(b, forceHd: false);
       if (f == null) continue;
       out[b] = f;
     }
@@ -214,7 +216,9 @@ class ExportHelper {
       GlobalKey? key, String text, double w, TextStyle style) {
     return RepaintBoundary(
       key: key,
-      child: SizedBox(
+      // 文字框单独截成位图，自己铺白底，否则透明背景存成黑底。
+      child: Container(
+        color: Colors.white,
         width: w,
         child: Align(
           alignment: Alignment.centerLeft,
