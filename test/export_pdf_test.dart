@@ -127,10 +127,10 @@ void main() {
     expect(pages.length, 2);
     // 第一页只有这张图，图没有被拆到两页。
     expect(pages[0].length, 1);
-    expect(pages[0].first.isImage, isTrue);
+    expect(pages[0].first.block.isImage, isTrue);
     // 文字整块在第二页。
     expect(pages[1].length, 1);
-    expect(pages[1].first.isImage, isFalse);
+    expect(pages[1].first.block.isImage, isFalse);
   });
 
   test('流式分页：超高图片压到一页高度内，仍然整块放一页', () {
@@ -145,6 +145,50 @@ void main() {
     final pages = ExportHelper.paginateBlocks([tall], availW, availH, offW);
 
     expect(pages.length, 1);
-    expect(pages[0].first.isImage, isTrue);
+    expect(pages[0].first.block.isImage, isTrue);
+    expect(pages[0].first.imgH, lessThanOrEqualTo(availH - 20));
+  });
+
+  test('流式分页：文字占少半页时，图缩到剩余空间和文字同页', () {
+    final tmp = File('${Directory.systemTemp.path}/pdf_share.jpg')
+      ..writeAsBytesSync([1, 2, 3]);
+    const availW = 523.0;
+    const availH = 770.0;
+    const offW = 361.0;
+
+    // 短文字，PDF 里约 116 高，剩余还有大半页。
+    final textBlock = PdfBlock.text(null);
+    textBlock.logicalH = 80;
+    // 1080x1440 的图自然高约 697，比剩余空间大，缩到剩余高度同页。
+    final imgBlock = PdfBlock.image(tmp, const Size(1080, 1440), null);
+
+    final pages = ExportHelper.paginateBlocks(
+        [textBlock, imgBlock], availW, availH, offW);
+
+    expect(pages.length, 1);
+    expect(pages[0].length, 2);
+    final placedImg = pages[0].last;
+    expect(placedImg.block.isImage, isTrue);
+    expect(placedImg.imgH, lessThan(697));
+  });
+
+  test('流式分页：文字占过半页时，图整块翻到下一页', () {
+    final tmp = File('${Directory.systemTemp.path}/pdf_flip.jpg')
+      ..writeAsBytesSync([1, 2, 3]);
+    const availW = 523.0;
+    const availH = 770.0;
+    const offW = 361.0;
+
+    // 长文字，PDF 里约 432 高，剩余不足半页。
+    final textBlock = PdfBlock.text(null);
+    textBlock.logicalH = 300;
+    final imgBlock = PdfBlock.image(tmp, const Size(1080, 1440), null);
+
+    final pages = ExportHelper.paginateBlocks(
+        [textBlock, imgBlock], availW, availH, offW);
+
+    expect(pages.length, 2);
+    expect(pages[0].first.block.isImage, isFalse);
+    expect(pages[1].first.block.isImage, isTrue);
   });
 }

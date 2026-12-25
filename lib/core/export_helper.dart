@@ -31,37 +31,50 @@ class ImageSpan {
 class PdfBlock {
   final bool isImage;
 
-  /// 文字块：离屏截好的位图字节，以及在离屏列宽下的逻辑高度。
+  /// 文字块：离屏截好的位图字节，以及位图真实高宽比（高/宽）。
   Uint8List? png;
   double logicalH;
+  double? aspect;
 
   /// 图片块：高清原图文件、原图尺寸。
   final File? file;
   final Size? srcSize;
 
-  /// 图片下方图注的位图和逻辑高度（可空）。
+  /// 图片下方图注的位图、高宽比（可空）。
   Uint8List? captionPng;
   double captionLogicalH;
+  double? captionAspect;
 
   /// 离屏里对应文字部件的定位键，截图后回填位图。
   final GlobalKey? key;
   final GlobalKey? captionKey;
 
-  PdfBlock.text(this.key, {this.logicalH = 0})
+  PdfBlock.text(this.key, {this.logicalH = 0, this.aspect})
       : isImage = false,
         file = null,
         srcSize = null,
         captionPng = null,
         captionLogicalH = 0,
+        captionAspect = null,
         captionKey = null;
 
   PdfBlock.image(this.file, this.srcSize, this.captionKey,
-      {this.captionLogicalH = 0})
+      {this.captionLogicalH = 0, this.captionAspect})
       : isImage = true,
         png = null,
         logicalH = 0,
+        aspect = null,
         captionPng = null,
         key = null;
+}
+
+/// 一块在 PDF 里的实际摆放结果。
+class Placed {
+  final PdfBlock block;
+  final double height; // 整块高度（含图注、间距），pt
+  final double? imgH; // 图片实际显示高度（可能被压到剩余空间），pt
+
+  Placed(this.block, this.height, this.imgH);
 }
 
 
@@ -588,44 +601,78 @@ class ExportHelper {
     return _saveJpeg(png, 'memo_${m.remoteId.isEmpty ? m.id : m.remoteId}');
   }
 
-  /// 单个块在 PDF 里占的高度（pt）。offW 是离屏列宽（逻辑像素），用于把文字/图注
-  /// 的逻辑高度换算到 PDF 宽度下。图片高度按原图宽高比，整页放不下就压到一页内。
-  static double _blockPdfHeight(
-      PdfBlock b, double availW, double availH, double offW) {
-    if (b.isImage) {
-      final ratio = (b.srcSize == null || b.srcSize!.width == 0)
-          ? 1.0
-          : b.srcSize!.height / b.srcSize!.width;
-      var imgH = availW * ratio;
-      final maxImgH = availH - 20;
-      if (imgH > maxImgH) imgH = maxImgH;
-      var capH = 0.0;
-      if (b.captionPng != null && b.captionLogicalH > 0) {
-        capH = availW * b.captionLogicalH / offW;
-      }
-      return imgH + capH + 6;
-    }
+  /// 文字块高度：优先按位图真实高宽比，算不出再退回逻辑高度换算。
+  static double _textHeight(PdfBlock b, double availW, double offW) {
+    if (b.aspect != null) return availW * b.aspect!;
     if (b.logicalH <= 0) return 0;
     return availW * b.logicalH / offW;
   }
 
-  /// 按页可用高度把块分到各页；块整块进页，图片不会被跨页切开。
-  static List<List<PdfBlock>> paginateBlocks(
+  /// 图注高度：优先按图注位图真实高宽比。
+  static double _captionHeight(PdfBlock b, double availW, double offW) {
+    if (b.captionAspect != null) return availW * b.captionAspect!;
+    if (b.captionLogicalH <= 0) return 0;
+    return availW * b.captionLogicalH / offW;
+  }
+
+  /// 图片自然高度（按原图宽高比，上限整页可用高度）。
+  static double _naturalImgHeight(
+      PdfBlock b, double availW, double availH) {
+    final ratio = (b.srcSize == null || b.srcSize!.width == 0)
+        ? 1.0
+        : b.srcSize!.height / b.srcSize!.width;
+    var h = availW * ratio;
+    final maxImgH = availH - 20;
+    if (h > maxImgH) h = maxImgH;
+    return h;
+  }
+
+  /// 按页可用高度逐块分页。文字整块进页；图片当前页剩余空间够半页就缩到
+  /// 剩余高度图文同页，不够就整块翻到下一页。图片不会被跨页切开。
+  static List<List<Placed>> paginateBlocks(
       List<PdfBlock> blocks, double availW, double availH, double offW) {
     const gap = 10.0;
-    final pages = <List<PdfBlock>>[];
-    var cur = <PdfBlock>[];
+    // 当前页剩余空间达到整页一半，才把图缩小塞进同页，避免图缩成一条。
+    const minSamePage = 0.5;
+    final pages = <List<Placed>>[];
+    var cur = <Placed>[];
     var used = 0.0;
+
     for (final b in blocks) {
-      final h = _blockPdfHeight(b, availW, availH, offW);
-      if (h <= 0) continue;
-      if (used + h > availH && cur.isNotEmpty) {
-        pages.add(cur);
-        cur = <PdfBlock>[];
-        used = 0;
+      if (!b.isImage) {
+        final h = _textHeight(b, availW, offW);
+        if (h <= 0) continue;
+        if (used + h > availH && cur.isNotEmpty) {
+          pages.add(cur);
+          cur = <Placed>[];
+          used = 0;
+        }
+        cur.add(Placed(b, h, null));
+        used += h + gap;
+        continue;
       }
-      cur.add(b);
-      used += h + gap;
+
+      final naturalH = _naturalImgHeight(b, availW, availH);
+      final capH = _captionHeight(b, availW, offW);
+      final avail = availH - used;
+      var imgH = naturalH;
+
+      if (naturalH + capH > avail) {
+        if (cur.isNotEmpty && avail >= availH * minSamePage) {
+          // 剩余还有半页以上：图缩到剩余高度，和文字留在同一页。
+          imgH = (avail - capH - 6).clamp(0.0, availH - 20);
+        } else {
+          // 剩余不足半页：整张图翻到下一页。
+          pages.add(cur);
+          cur = <Placed>[];
+          used = 0;
+          imgH = naturalH;
+        }
+      }
+
+      final total = imgH + capH + 6;
+      cur.add(Placed(b, total, imgH));
+      used += total + gap;
     }
     if (cur.isNotEmpty) pages.add(cur);
     return pages;
@@ -645,21 +692,17 @@ class ExportHelper {
 
     for (final plist in pages) {
       final children = <pw.Widget>[];
-      for (final b in plist) {
+      for (final placed in plist) {
+        final b = placed.block;
         if (b.isImage) {
           final bytes = await b.file!.readAsBytes();
-          final ratio = (b.srcSize == null || b.srcSize!.width == 0)
-              ? 1.0
-              : b.srcSize!.height / b.srcSize!.width;
-          var imgH = availW * ratio;
-          final maxImgH = availH - 20;
-          if (imgH > maxImgH) imgH = maxImgH;
+          final imgH = placed.imgH!;
           final col = <pw.Widget>[
             pw.Image(pw.MemoryImage(bytes),
                 width: availW, height: imgH, fit: pw.BoxFit.fitWidth),
           ];
           if (b.captionPng != null && b.captionLogicalH > 0) {
-            final capH = availW * b.captionLogicalH / offW;
+            final capH = _captionHeight(b, availW, offW);
             col.add(pw.SizedBox(height: 4));
             col.add(pw.Image(pw.MemoryImage(b.captionPng!),
                 width: availW, height: capH, fit: pw.BoxFit.fitWidth));
@@ -670,7 +713,7 @@ class ExportHelper {
                   crossAxisAlignment: pw.CrossAxisAlignment.start,
                   children: col)));
         } else if (b.png != null && b.logicalH > 0) {
-          final h = availW * b.logicalH / offW;
+          final h = _textHeight(b, availW, offW);
           children.add(pw.Container(
               margin: const pw.EdgeInsets.only(bottom: gap),
               child: pw.Image(pw.MemoryImage(b.png!),
@@ -704,7 +747,8 @@ class ExportHelper {
             final img = await ro.toImage(pixelRatio: pixelRatio);
             final data = await img.toByteData(format: ui.ImageByteFormat.png);
             blk.captionPng = data?.buffer.asUint8List();
-            blk.captionLogicalH = ro.size.height;
+            blk.captionLogicalH = img.height / pixelRatio;
+            blk.captionAspect = img.width == 0 ? null : img.height / img.width;
           }
         }
       } else {
@@ -713,7 +757,8 @@ class ExportHelper {
           final img = await ro.toImage(pixelRatio: pixelRatio);
           final data = await img.toByteData(format: ui.ImageByteFormat.png);
           blk.png = data?.buffer.asUint8List();
-          blk.logicalH = ro.size.height;
+          blk.logicalH = img.height / pixelRatio;
+          blk.aspect = img.width == 0 ? null : img.height / img.width;
         }
       }
     }
