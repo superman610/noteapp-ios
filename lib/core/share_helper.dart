@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../cloud/html_builder.dart';
@@ -10,6 +11,52 @@ import '../models/note.dart';
 /// 系统分享：纯文字、合并网页链接、本地照片。
 class ShareHelper {
   ShareHelper._();
+
+  /// 跑一段耗时任务期间，弹一个带转圈的遮罩提示，避免看着像卡住；
+  /// 任务完成或失败后自动关掉遮罩，再把结果返回或把错误抛出去。
+  static Future<T> withLoading<T>(
+      BuildContext context, String text, Future<T> Function() action) async {
+    BuildContext? dialogCtx;
+    // 空白处点不掉，防止等待期间误关。
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: Colors.black54,
+      builder: (ctx) {
+        dialogCtx = ctx;
+        return Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 22),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CircularProgressIndicator(),
+                const SizedBox(height: 16),
+                Text(text, style: const TextStyle(fontSize: 15)),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+    try {
+      final result = await action();
+      if (dialogCtx != null && Navigator.of(dialogCtx!).canPop()) {
+        Navigator.of(dialogCtx!).pop();
+      }
+      return result;
+    } catch (e) {
+      if (dialogCtx != null && Navigator.of(dialogCtx!).canPop()) {
+        Navigator.of(dialogCtx!).pop();
+      }
+      rethrow;
+    }
+  }
 
   static Future<void> shareText(String text, {String? subject}) async {
     await Share.share(text, subject: subject);
