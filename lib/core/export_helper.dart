@@ -5,7 +5,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
@@ -13,6 +12,7 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../cloud/qiniu_client.dart';
 import '../core/app_log.dart';
+import '../core/long_image_builder.dart';
 import '../core/photo_cache.dart';
 import '../models/block.dart';
 import '../models/memo.dart';
@@ -245,80 +245,6 @@ class ExportHelper {
           child: Text(text, style: style),
         ),
       ),
-    );
-  }
-
-  static Widget _imageBlock(Block b, File f, Size size, double contentWidth,
-      GlobalKey key) {
-    final ratio = size.height / (size.width == 0 ? 1 : size.width);
-    var h = contentWidth * ratio;
-    // 单张图太高就压到一屏内，对齐安卓 1400 的上限。
-    const maxH = 1400 / 3;
-    if (h > maxH) h = maxH;
-    final caption = b.text.trim();
-    return Container(
-      key: key,
-      child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: Image.file(f,
-              width: contentWidth, height: h, fit: BoxFit.fitWidth),
-        ),
-        if (caption.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 8 / 3),
-            child: Text(caption,
-                style: const TextStyle(
-                    fontSize: 22 / 3, color: _kMeta, height: 1.45)),
-          ),
-        const SizedBox(height: 24 / 3),
-      ],
-      ),
-    );
-  }
-
-  static Widget _noteBody(Note n, Map<Block, File> imgs,
-      Map<Block, Size> sizes, double contentWidth, List<GlobalKey> imageKeys) {
-    final children = <Widget>[
-      Text(
-        n.title.trim().isEmpty ? '（无标题）' : n.title,
-        style: const TextStyle(
-            fontSize: 34 / 3, fontWeight: FontWeight.w700, color: _kTitle, height: 1.25),
-      ),
-      const SizedBox(height: 20 / 3),
-      Text(metaLine(n),
-          style: const TextStyle(fontSize: 22 / 3, color: _kMeta, height: 1.3)),
-      const SizedBox(height: 28 / 3),
-    ];
-
-    var hasText = false;
-    for (final b in n.blocks) {
-      if (b.isImage) {
-        final f = imgs[b];
-        final size = sizes[b];
-        if (f == null || size == null) continue;
-        final key = GlobalKey();
-        imageKeys.add(key);
-        children.add(_imageBlock(b, f, size, contentWidth, key));
-      } else {
-        final t = b.text.trim();
-        if (t.isEmpty) continue;
-        hasText = true;
-        children.add(Text(t,
-            style: const TextStyle(fontSize: 26 / 3, color: _kBody, height: 1.55)));
-        children.add(const SizedBox(height: 18 / 3));
-      }
-    }
-    if (!hasText && n.body.trim().isNotEmpty) {
-      children.add(Text(n.body.trim(),
-          style: const TextStyle(fontSize: 26 / 3, color: _kBody, height: 1.55)));
-    }
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
     );
   }
 
@@ -567,50 +493,6 @@ class ExportHelper {
     );
   }
 
-  static Widget _memoBody(Memo m, Map<Block, File> imgs,
-      Map<Block, Size> sizes, double contentWidth, List<GlobalKey> imageKeys) {
-    final children = <Widget>[];
-    final title = m.title.trim();
-    if (title.isNotEmpty) {
-      children.add(Text(title,
-          style: const TextStyle(
-              fontSize: 34 / 3, fontWeight: FontWeight.w700, color: _kTitle, height: 1.25)));
-      children.add(const SizedBox(height: 20 / 3));
-      final meta = _fmtTime(m.createdAt);
-      if (meta.isNotEmpty) {
-        children.add(Text(meta,
-            style: const TextStyle(fontSize: 22 / 3, color: _kMeta, height: 1.3)));
-        children.add(const SizedBox(height: 28 / 3));
-      }
-    }
-
-    for (final b in m.blocks) {
-      if (b.isImage) {
-        final f = imgs[b];
-        final size = sizes[b];
-        if (f == null || size == null) continue;
-        final key = GlobalKey();
-        imageKeys.add(key);
-        children.add(_imageBlock(b, f, size, contentWidth, key));
-      } else {
-        final t = b.text.trim();
-        if (t.isEmpty) continue;
-        children.add(Text(t,
-            style: const TextStyle(fontSize: 26 / 3, color: _kBody, height: 1.55)));
-        children.add(const SizedBox(height: 18 / 3));
-      }
-    }
-    if (m.blocks.isEmpty && m.body.trim().isNotEmpty) {
-      children.add(Text(m.body.trim(),
-          style: const TextStyle(fontSize: 26 / 3, color: _kBody, height: 1.55)));
-    }
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
-    );
-  }
-
   /// 离屏截图的清晰度倍率，和导出渲染页保持一致；测量照片位置时按它换算像素。
   static const double _pixelRatio = 3.0;
 
@@ -627,35 +509,35 @@ class ExportHelper {
     ));
   }
 
-  static Future<File> _saveJpeg(Uint8List png, String name) async {
-    final decoded = img.decodeImage(png);
-    if (decoded == null) throw Exception('图片解码失败');
-    final bytes = img.encodeJpg(decoded, quality: 92);
-    final tmp = await getTemporaryDirectory();
-    final file = File(p.join(tmp.path, '$name.jpg'));
-    await file.writeAsBytes(bytes, flush: true);
-    return file;
-  }
-
   /// 导出一条笔记的长图 JPEG。
   static Future<File> exportNoteLongImage(BuildContext context, Note n) async {
     n = await resolveWithCloud(n);
     final imgs = await _prepareImages(n.blocks);
     final sizes = await _imageSizes(imgs);
-    final png = await _renderPng(
-        context, (w) => _noteBody(n, imgs, sizes, w, const []));
-    if (png == null) throw Exception('生成长图失败');
-    return _saveJpeg(png, 'note_${n.remoteId.isEmpty ? n.id : n.remoteId}');
+    return LongImageBuilder.build(
+      title: n.title,
+      meta: metaLine(n),
+      blocks: n.blocks,
+      fallbackBody: n.body,
+      imgs: imgs,
+      sizes: sizes,
+      name: 'note_${n.remoteId.isEmpty ? n.id : n.remoteId}',
+    );
   }
 
   /// 导出一条备忘的长图 JPEG。
   static Future<File> exportMemoLongImage(BuildContext context, Memo m) async {
     final imgs = await _prepareImages(m.blocks);
     final sizes = await _imageSizes(imgs);
-    final png = await _renderPng(
-        context, (w) => _memoBody(m, imgs, sizes, w, const []));
-    if (png == null) throw Exception('生成长图失败');
-    return _saveJpeg(png, 'memo_${m.remoteId.isEmpty ? m.id : m.remoteId}');
+    return LongImageBuilder.build(
+      title: m.title,
+      meta: _fmtTime(m.createdAt),
+      blocks: m.blocks,
+      fallbackBody: m.body,
+      imgs: imgs,
+      sizes: sizes,
+      name: 'memo_${m.remoteId.isEmpty ? m.id : m.remoteId}',
+    );
   }
 
   /// 文字块高度：优先按位图真实高宽比，算不出再退回逻辑高度换算。
@@ -693,7 +575,11 @@ class ExportHelper {
     const imgGap = 14.0; // 安卓图片块后 +14
     const captionGap = 8.0; // 安卓图注前 +8
     const minSamePage = 150.0; // 安卓：剩余 ≥150pt 就缩图同页
-    final maxImgH = availH - 30;
+    // 页面纵向安全余量：pdf 的 Column 一旦累计超高，排在后面的块会被直接砍掉
+    // 不再绘制（表现为隔一丢一缺图）。分页估算不能把 A4 硬高填满，必须留足余量。
+    const pagePad = 24.0;
+    final effH = availH - pagePad;
+    final maxImgH = effH - 30;
 
     final pages = <List<Placed>>[];
     var cur = <Placed>[];
@@ -703,7 +589,7 @@ class ExportHelper {
       if (!b.isImage) {
         final h = _textHeight(b, availW, offW);
         if (h <= 0) continue;
-        if (used + h > availH && cur.isNotEmpty) {
+        if (used + h > effH && cur.isNotEmpty) {
           pages.add(cur);
           cur = <Placed>[];
           used = 0;
@@ -716,15 +602,16 @@ class ExportHelper {
       final ratio = (b.srcSize == null || b.srcSize!.width == 0)
           ? 1.0
           : b.srcSize!.height / b.srcSize!.width;
-      final naturalH = _naturalImgHeight(b, availW, availH);
+      final naturalH = _naturalImgHeight(b, availW, effH);
       final capH = _captionHeight(b, availW, offW);
-      final avail = availH - used;
+      final avail = effH - used;
       var imgH = naturalH;
 
       if (naturalH + capH > avail) {
         if (cur.isNotEmpty && avail >= minSamePage) {
           // 剩余还有 150pt 以上：图等比缩到剩余高度，和文字留在同一页。
-          imgH = (avail - capH - captionGap).clamp(0.0, maxImgH);
+          // 缩图高度要扣掉底部间距，保证累计不会顶到页面硬高被 Column 砍掉。
+          imgH = (avail - capH - captionGap - imgGap).clamp(0.0, maxImgH);
         } else {
           // 剩余不足 150pt：整张图翻到下一页。
           pages.add(cur);
