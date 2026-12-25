@@ -73,8 +73,9 @@ class Placed {
   final PdfBlock block;
   final double height; // 整块高度（含图注、间距），pt
   final double? imgH; // 图片实际显示高度（可能被压到剩余空间），pt
+  final double? imgW; // 图片实际显示宽度，和高度等比，pt
 
-  Placed(this.block, this.height, this.imgH);
+  Placed(this.block, this.height, this.imgH, this.imgW);
 }
 
 
@@ -227,11 +228,12 @@ class ExportHelper {
         ),
         if (caption.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.only(top: 8 / 3),
             child: Text(caption,
-                style: const TextStyle(fontSize: 12, color: _kMeta, height: 1.4)),
+                style: const TextStyle(
+                    fontSize: 22 / 3, color: _kMeta, height: 1.45)),
           ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 24 / 3),
       ],
       ),
     );
@@ -243,12 +245,12 @@ class ExportHelper {
       Text(
         n.title.trim().isEmpty ? '（无标题）' : n.title,
         style: const TextStyle(
-            fontSize: 20, fontWeight: FontWeight.w700, color: _kTitle, height: 1.3),
+            fontSize: 34 / 3, fontWeight: FontWeight.w700, color: _kTitle, height: 1.25),
       ),
-      const SizedBox(height: 10),
+      const SizedBox(height: 20 / 3),
       Text(metaLine(n),
-          style: const TextStyle(fontSize: 13, color: _kMeta, height: 1.4)),
-      const SizedBox(height: 18),
+          style: const TextStyle(fontSize: 22 / 3, color: _kMeta, height: 1.3)),
+      const SizedBox(height: 28 / 3),
     ];
 
     var hasText = false;
@@ -264,20 +266,18 @@ class ExportHelper {
         final t = b.text.trim();
         if (t.isEmpty) continue;
         hasText = true;
-        children.add(Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Text(t,
-              style: const TextStyle(fontSize: 15, color: _kBody, height: 1.55)),
-        ));
+        children.add(Text(t,
+            style: const TextStyle(fontSize: 26 / 3, color: _kBody, height: 1.55)));
+        children.add(const SizedBox(height: 18 / 3));
       }
     }
     if (!hasText && n.body.trim().isNotEmpty) {
       children.add(Text(n.body.trim(),
-          style: const TextStyle(fontSize: 15, color: _kBody, height: 1.55)));
+          style: const TextStyle(fontSize: 26 / 3, color: _kBody, height: 1.55)));
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
     );
   }
@@ -313,25 +313,27 @@ class ExportHelper {
 
   static Widget _notePdfWidget(Note n, Map<Block, File> imgs,
       Map<Block, Size> sizes, List<PdfBlock> blocks, double w) {
+    // 离屏宽是手机屏宽，PDF 可用宽固定；按比例把安卓字号换算到离屏，截位图拉回 PDF 后正好是安卓字号。
+    final scale = w / _pdfAvailW;
     final children = <Widget>[
       RepaintBoundary(
         key: blocks[0].key,
         child: Text(
             n.title.trim().isEmpty ? '（无标题）' : n.title,
-            style: const TextStyle(
-                fontSize: 20,
+            style: TextStyle(
+                fontSize: 18 * scale,
                 fontWeight: FontWeight.w700,
                 color: _kTitle,
-                height: 1.3)),
+                height: 1.15)),
       ),
-      const SizedBox(height: 10),
+      SizedBox(height: 10 * scale),
       RepaintBoundary(
         key: blocks[1].key,
         child: Text(metaLine(n),
-            style: const TextStyle(
-                fontSize: 13, color: _kMeta, height: 1.4)),
+            style: TextStyle(
+                fontSize: 10 * scale, color: _kMeta, height: 1.2)),
       ),
-      const SizedBox(height: 18),
+      SizedBox(height: 10 * scale),
     ];
 
     var hasText = false;
@@ -354,16 +356,16 @@ class ExportHelper {
         ];
         if (blk.captionKey != null) {
           col.add(Padding(
-            padding: const EdgeInsets.only(top: 6),
+            padding: EdgeInsets.only(top: 8 * scale),
             child: RepaintBoundary(
               key: blk.captionKey,
               child: Text(b.text.trim(),
-                  style: const TextStyle(
-                      fontSize: 12, color: _kMeta, height: 1.4)),
+                  style: TextStyle(
+                      fontSize: 10 * scale, color: _kMeta, height: 1.3)),
             ),
           ));
         }
-        col.add(const SizedBox(height: 16));
+        col.add(SizedBox(height: 14 * scale));
         children.add(Column(
             crossAxisAlignment: CrossAxisAlignment.start, children: col));
       } else {
@@ -371,14 +373,11 @@ class ExportHelper {
         if (t.isEmpty) continue;
         hasText = true;
         final blk = blocks[bi++];
-        children.add(Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: RepaintBoundary(
-            key: blk.key,
-            child: Text(t,
-                style: const TextStyle(
-                    fontSize: 15, color: _kBody, height: 1.55)),
-          ),
+        children.add(RepaintBoundary(
+          key: blk.key,
+          child: Text(t,
+              style: TextStyle(
+                  fontSize: 12 * scale, color: _kBody, height: 1.45)),
         ));
       }
     }
@@ -387,12 +386,13 @@ class ExportHelper {
       children.add(RepaintBoundary(
         key: blk.key,
         child: Text(n.body.trim(),
-            style: const TextStyle(fontSize: 15, color: _kBody, height: 1.55)),
+            style: TextStyle(
+                fontSize: 12 * scale, color: _kBody, height: 1.45)),
       ));
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
     );
   }
@@ -427,6 +427,7 @@ class ExportHelper {
 
   static Widget _memoPdfWidget(Memo m, Map<Block, File> imgs,
       Map<Block, Size> sizes, List<PdfBlock> blocks, double w) {
+    final scale = w / _pdfAvailW;
     final children = <Widget>[];
     var bi = 0;
     final title = m.title.trim();
@@ -434,21 +435,22 @@ class ExportHelper {
       children.add(RepaintBoundary(
         key: blocks[bi++].key,
         child: Text(title,
-            style: const TextStyle(
-                fontSize: 20,
+            style: TextStyle(
+                fontSize: 18 * scale,
                 fontWeight: FontWeight.w700,
                 color: _kTitle,
-                height: 1.3)),
+                height: 1.15)),
       ));
-      children.add(const SizedBox(height: 10));
+      children.add(SizedBox(height: 10 * scale));
       final meta = _fmtTime(m.createdAt);
       if (meta.isNotEmpty) {
         children.add(RepaintBoundary(
           key: blocks[bi++].key,
           child: Text(meta,
-              style: const TextStyle(fontSize: 13, color: _kMeta, height: 1.4)),
+              style: TextStyle(
+                  fontSize: 10 * scale, color: _kMeta, height: 1.2)),
         ));
-        children.add(const SizedBox(height: 16));
+        children.add(SizedBox(height: 10 * scale));
       }
     }
     for (final b in m.blocks) {
@@ -469,30 +471,27 @@ class ExportHelper {
         ];
         if (blk.captionKey != null) {
           col.add(Padding(
-            padding: const EdgeInsets.only(top: 6),
+            padding: EdgeInsets.only(top: 8 * scale),
             child: RepaintBoundary(
               key: blk.captionKey,
               child: Text(b.text.trim(),
-                  style: const TextStyle(
-                      fontSize: 12, color: _kMeta, height: 1.4)),
+                  style: TextStyle(
+                      fontSize: 10 * scale, color: _kMeta, height: 1.3)),
             ),
           ));
         }
-        col.add(const SizedBox(height: 16));
+        col.add(SizedBox(height: 14 * scale));
         children.add(Column(
             crossAxisAlignment: CrossAxisAlignment.start, children: col));
       } else {
         final t = b.text.trim();
         if (t.isEmpty) continue;
         final blk = blocks[bi++];
-        children.add(Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: RepaintBoundary(
-            key: blk.key,
-            child: Text(t,
-                style: const TextStyle(
-                    fontSize: 15, color: _kBody, height: 1.55)),
-          ),
+        children.add(RepaintBoundary(
+          key: blk.key,
+          child: Text(t,
+              style: TextStyle(
+                  fontSize: 12 * scale, color: _kBody, height: 1.45)),
         ));
       }
     }
@@ -501,12 +500,13 @@ class ExportHelper {
       children.add(RepaintBoundary(
         key: blk.key,
         child: Text(m.body.trim(),
-            style: const TextStyle(fontSize: 15, color: _kBody, height: 1.55)),
+            style: TextStyle(
+                fontSize: 12 * scale, color: _kBody, height: 1.45)),
       ));
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
     );
   }
@@ -518,13 +518,13 @@ class ExportHelper {
     if (title.isNotEmpty) {
       children.add(Text(title,
           style: const TextStyle(
-              fontSize: 20, fontWeight: FontWeight.w700, color: _kTitle, height: 1.3)));
-      children.add(const SizedBox(height: 10));
+              fontSize: 34 / 3, fontWeight: FontWeight.w700, color: _kTitle, height: 1.25)));
+      children.add(const SizedBox(height: 20 / 3));
       final meta = _fmtTime(m.createdAt);
       if (meta.isNotEmpty) {
         children.add(Text(meta,
-            style: const TextStyle(fontSize: 13, color: _kMeta, height: 1.4)));
-        children.add(const SizedBox(height: 16));
+            style: const TextStyle(fontSize: 22 / 3, color: _kMeta, height: 1.3)));
+        children.add(const SizedBox(height: 28 / 3));
       }
     }
 
@@ -539,26 +539,27 @@ class ExportHelper {
       } else {
         final t = b.text.trim();
         if (t.isEmpty) continue;
-        children.add(Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Text(t,
-              style: const TextStyle(fontSize: 15, color: _kBody, height: 1.55)),
-        ));
+        children.add(Text(t,
+            style: const TextStyle(fontSize: 26 / 3, color: _kBody, height: 1.55)));
+        children.add(const SizedBox(height: 18 / 3));
       }
     }
     if (m.blocks.isEmpty && m.body.trim().isNotEmpty) {
       children.add(Text(m.body.trim(),
-          style: const TextStyle(fontSize: 15, color: _kBody, height: 1.55)));
+          style: const TextStyle(fontSize: 26 / 3, color: _kBody, height: 1.55)));
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
     );
   }
 
   /// 离屏截图的清晰度倍率，和导出渲染页保持一致；测量照片位置时按它换算像素。
   static const double _pixelRatio = 3.0;
+
+  /// PDF 页面可用宽度（A4 宽 595.28pt，边距 36），用于把安卓字号换算到离屏宽度。
+  static const double _pdfAvailW = 595.28 - 36.0 * 2;
 
   static Future<Uint8List?> _renderPng(
       BuildContext context, Widget Function(double) builder,
@@ -622,18 +623,22 @@ class ExportHelper {
         ? 1.0
         : b.srcSize!.height / b.srcSize!.width;
     var h = availW * ratio;
-    final maxImgH = availH - 20;
+    final maxImgH = availH - 30;
     if (h > maxImgH) h = maxImgH;
     return h;
   }
 
-  /// 按页可用高度逐块分页。文字整块进页；图片当前页剩余空间够半页就缩到
-  /// 剩余高度图文同页，不够就整块翻到下一页。图片不会被跨页切开。
+  /// 按页可用高度逐块分页，逻辑对齐安卓 PdfWriter。
+  /// 文字整块进页；图片当前页剩余空间 ≥150pt 就等比缩到剩余高度和文字同页，
+  /// 不足 150pt 才整块翻到下一页。图片不会被跨页切开。
   static List<List<Placed>> paginateBlocks(
       List<PdfBlock> blocks, double availW, double availH, double offW) {
-    const gap = 10.0;
-    // 当前页剩余空间达到整页一半，才把图缩小塞进同页，避免图缩成一条。
-    const minSamePage = 0.5;
+    const textGap = 10.0; // 安卓文字块后 +10
+    const imgGap = 14.0; // 安卓图片块后 +14
+    const captionGap = 8.0; // 安卓图注前 +8
+    const minSamePage = 150.0; // 安卓：剩余 ≥150pt 就缩图同页
+    final maxImgH = availH - 30;
+
     final pages = <List<Placed>>[];
     var cur = <Placed>[];
     var used = 0.0;
@@ -647,8 +652,8 @@ class ExportHelper {
           cur = <Placed>[];
           used = 0;
         }
-        cur.add(Placed(b, h, null));
-        used += h + gap;
+        cur.add(Placed(b, h, null, null));
+        used += h + textGap;
         continue;
       }
 
@@ -658,11 +663,11 @@ class ExportHelper {
       var imgH = naturalH;
 
       if (naturalH + capH > avail) {
-        if (cur.isNotEmpty && avail >= availH * minSamePage) {
-          // 剩余还有半页以上：图缩到剩余高度，和文字留在同一页。
-          imgH = (avail - capH - 6).clamp(0.0, availH - 20);
+        if (cur.isNotEmpty && avail >= minSamePage) {
+          // 剩余还有 150pt 以上：图等比缩到剩余高度，和文字留在同一页。
+          imgH = (avail - capH - captionGap).clamp(0.0, maxImgH);
         } else {
-          // 剩余不足半页：整张图翻到下一页。
+          // 剩余不足 150pt：整张图翻到下一页。
           pages.add(cur);
           cur = <Placed>[];
           used = 0;
@@ -670,9 +675,11 @@ class ExportHelper {
         }
       }
 
-      final total = imgH + capH + 6;
-      cur.add(Placed(b, total, imgH));
-      used += total + gap;
+      // 高度被压缩时，宽度按原图比例一起缩，图不变形、不铺满留白。
+      final imgW = availW * (naturalH == 0 ? 0.0 : imgH / naturalH);
+      final total = imgH + capH + (capH > 0 ? captionGap : 0);
+      cur.add(Placed(b, total, imgH, imgW));
+      used += total + imgGap;
     }
     if (cur.isNotEmpty) pages.add(cur);
     return pages;
@@ -686,7 +693,6 @@ class ExportHelper {
     const margin = 36.0;
     final availW = fmt.width - margin * 2;
     final availH = fmt.height - margin * 2;
-    const gap = 10.0;
 
     final pages = paginateBlocks(blocks, availW, availH, offW);
 
@@ -697,25 +703,26 @@ class ExportHelper {
         if (b.isImage) {
           final bytes = await b.file!.readAsBytes();
           final imgH = placed.imgH!;
+          final imgW = placed.imgW!;
           final col = <pw.Widget>[
             pw.Image(pw.MemoryImage(bytes),
-                width: availW, height: imgH, fit: pw.BoxFit.fitWidth),
+                width: imgW, height: imgH, fit: pw.BoxFit.fill),
           ];
           if (b.captionPng != null && b.captionLogicalH > 0) {
             final capH = _captionHeight(b, availW, offW);
-            col.add(pw.SizedBox(height: 4));
+            col.add(pw.SizedBox(height: 8));
             col.add(pw.Image(pw.MemoryImage(b.captionPng!),
                 width: availW, height: capH, fit: pw.BoxFit.fitWidth));
           }
           children.add(pw.Container(
-              margin: const pw.EdgeInsets.only(bottom: gap),
+              margin: const pw.EdgeInsets.only(bottom: 14),
               child: pw.Column(
                   crossAxisAlignment: pw.CrossAxisAlignment.start,
                   children: col)));
         } else if (b.png != null && b.logicalH > 0) {
           final h = _textHeight(b, availW, offW);
           children.add(pw.Container(
-              margin: const pw.EdgeInsets.only(bottom: gap),
+              margin: const pw.EdgeInsets.only(bottom: 10),
               child: pw.Image(pw.MemoryImage(b.png!),
                   width: availW, height: h, fit: pw.BoxFit.fitWidth)));
         }

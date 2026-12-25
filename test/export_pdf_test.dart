@@ -146,7 +146,7 @@ void main() {
 
     expect(pages.length, 1);
     expect(pages[0].first.block.isImage, isTrue);
-    expect(pages[0].first.imgH, lessThanOrEqualTo(availH - 20));
+    expect(pages[0].first.imgH, lessThanOrEqualTo(availH - 30));
   });
 
   test('流式分页：文字占少半页时，图缩到剩余空间和文字同页', () {
@@ -170,18 +170,20 @@ void main() {
     final placedImg = pages[0].last;
     expect(placedImg.block.isImage, isTrue);
     expect(placedImg.imgH, lessThan(697));
+    // 高度被压缩时，宽度也按比例一起缩，不会铺满整宽留白。
+    expect(placedImg.imgW, lessThan(availW));
   });
 
-  test('流式分页：文字占过半页时，图整块翻到下一页', () {
+  test('流式分页：剩余不足 150pt 时，图整块翻到下一页', () {
     final tmp = File('${Directory.systemTemp.path}/pdf_flip.jpg')
       ..writeAsBytesSync([1, 2, 3]);
     const availW = 523.0;
     const availH = 770.0;
     const offW = 361.0;
 
-    // 长文字，PDF 里约 432 高，剩余不足半页。
+    // 长文字，PDF 里约 638 高，剩余不到 150pt，图翻到下一页。
     final textBlock = PdfBlock.text(null);
-    textBlock.logicalH = 300;
+    textBlock.logicalH = 440;
     final imgBlock = PdfBlock.image(tmp, const Size(1080, 1440), null);
 
     final pages = ExportHelper.paginateBlocks(
