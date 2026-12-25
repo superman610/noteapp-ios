@@ -12,6 +12,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../cloud/qiniu_client.dart';
+import '../core/app_log.dart';
 import '../core/photo_cache.dart';
 import '../models/block.dart';
 import '../models/memo.dart';
@@ -177,20 +178,38 @@ class ExportHelper {
   /// 高清取不到时回退小图档，别因为一张高清没下成就把这张图整个丢掉。
   static Future<Map<Block, File>> _prepareImages(List<Block> blocks) async {
     final out = <Block, File>{};
+    var seq = 0;
     for (final b in blocks) {
       if (!b.isImage) continue;
+      final idx = seq++;
       var f = await PhotoCache.ensureLocal(b, forceHd: true);
-      f ??= await PhotoCache.ensureLocal(b, forceHd: false);
-      if (f == null) continue;
+      var source = 'hd';
+      if (f == null) {
+        f = await PhotoCache.ensureLocal(b, forceHd: false);
+        source = 'thumb';
+      }
+      final tail = b.key.length > 8 ? b.key.substring(b.key.length - 8) : b.key;
+      if (f == null) {
+        AppLog.instance.w('导出诊断', '图#$idx 高清和小图都没取到，跳过；key尾=$tail local=${b.localPath}');
+        continue;
+      }
+      final len = await f.length();
+      AppLog.instance.i('导出诊断', '图#$idx 取到 $source ${len}B；key尾=$tail');
       out[b] = f;
     }
+    AppLog.instance.i('导出诊断', '图片准备完成：可取 ${out.length}/$seq');
     return out;
   }
 
   static Future<Map<Block, Size>> _imageSizes(Map<Block, File> imgs) async {
     final out = <Block, Size>{};
     for (final entry in imgs.entries) {
-      out[entry.key] = await _imageSize(entry.value);
+      try {
+        out[entry.key] = await _imageSize(entry.value);
+        AppLog.instance.i('导出诊断', '尺寸 ${out[entry.key]}');
+      } catch (e) {
+        AppLog.instance.e('导出诊断', '读尺寸失败，这张会被跳过', e);
+      }
     }
     return out;
   }
@@ -311,13 +330,22 @@ class ExportHelper {
     blocks.add(PdfBlock.text(GlobalKey())); // 信息行
 
     var hasText = false;
+    var imgNo = 0;
     for (final b in n.blocks) {
       if (b.isImage) {
         final f = imgs[b];
         final size = sizes[b];
-        if (f == null || size == null) continue;
+        if (f == null || size == null) {
+          final tail = b.key.length > 8 ? b.key.substring(b.key.length - 8) : b.key;
+          final keyTails = imgs.keys
+              .map((x) => x.key.length > 8 ? x.key.substring(x.key.length - 8) : x.key)
+              .join(',');
+          AppLog.instance.w('导出诊断', '排版跳过图#$imgNo；${f == null ? "无文件" : "有文件"}/${size == null ? "无尺寸" : "有尺寸"}；本块key尾=$tail；imgs里=$keyTails');
+          continue;
+        }
         final capKey = b.text.trim().isEmpty ? null : GlobalKey();
         blocks.add(PdfBlock.image(f, size, capKey));
+        imgNo++;
       } else {
         final t = b.text.trim();
         if (t.isEmpty) continue;
@@ -431,7 +459,11 @@ class ExportHelper {
       if (b.isImage) {
         final f = imgs[b];
         final size = sizes[b];
-        if (f == null || size == null) continue;
+        if (f == null || size == null) {
+          final tail = b.key.length > 8 ? b.key.substring(b.key.length - 8) : b.key;
+          AppLog.instance.w('导出诊断', '备忘排版跳过图；${f == null ? "无文件" : "有文件"}/${size == null ? "无尺寸" : "有尺寸"}；key尾=$tail');
+          continue;
+        }
         final capKey = b.text.trim().isEmpty ? null : GlobalKey();
         blocks.add(PdfBlock.image(f, size, capKey));
       } else {
