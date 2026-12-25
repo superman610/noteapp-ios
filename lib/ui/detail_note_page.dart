@@ -167,6 +167,7 @@ class _DetailNotePageState extends State<DetailNotePage> {
           final url = await ShareHelper.uploadMergeHtml([full]);
           return (url: url, title: full.title);
         });
+        if (res == null) return;
         if (mounted) await ShareHelper.shareText('${res.title}\n${res.url}', subject: res.title);
       } catch (e) {
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('生成网页失败：$e')));
@@ -174,6 +175,7 @@ class _DetailNotePageState extends State<DetailNotePage> {
     } else if (action == 'pdf') {
       try {
         final f = await ShareHelper.withLoading(context, '正在生成 PDF…', () => ExportHelper.exportNotePdf(context, n));
+        if (f == null) return;
         if (mounted) await ShareHelper.shareFile(f, subject: n.title);
       } catch (e) {
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('生成 PDF 失败：$e')));
@@ -181,6 +183,7 @@ class _DetailNotePageState extends State<DetailNotePage> {
     } else if (action == 'long') {
       try {
         final f = await ShareHelper.withLoading(context, '正在生成长图…', () => ExportHelper.exportNoteLongImage(context, n));
+        if (f == null) return;
         if (mounted) await ShareHelper.shareFile(f, subject: n.title);
       } catch (e) {
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('生成长图失败：$e')));

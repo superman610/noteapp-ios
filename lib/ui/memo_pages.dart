@@ -304,6 +304,7 @@ class _MemoDetailPageState extends State<MemoDetailPage> {
     } else if (action == 'html') {
       try {
         final url = await ShareHelper.withLoading(context, '正在生成网页…', () => ShareHelper.uploadMemoHtml(m));
+        if (url == null) return;
         if (mounted) await ShareHelper.shareText('${m.title}\n$url', subject: m.title);
       } catch (e) {
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('生成网页失败：$e')));
@@ -311,6 +312,7 @@ class _MemoDetailPageState extends State<MemoDetailPage> {
     } else if (action == 'pdf') {
       try {
         final f = await ShareHelper.withLoading(context, '正在生成 PDF…', () => ExportHelper.exportMemoPdf(context, m));
+        if (f == null) return;
         if (mounted) await ShareHelper.shareFile(f, subject: m.title);
       } catch (e) {
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('生成 PDF 失败：$e')));
@@ -318,6 +320,7 @@ class _MemoDetailPageState extends State<MemoDetailPage> {
     } else if (action == 'long') {
       try {
         final f = await ShareHelper.withLoading(context, '正在生成长图…', () => ExportHelper.exportMemoLongImage(context, m));
+        if (f == null) return;
         if (mounted) await ShareHelper.shareFile(f, subject: m.title);
       } catch (e) {
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('生成长图失败：$e')));

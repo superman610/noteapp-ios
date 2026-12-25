@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -12,50 +13,72 @@ import '../models/note.dart';
 class ShareHelper {
   ShareHelper._();
 
-  /// 跑一段耗时任务期间，弹一个带转圈的遮罩提示，避免看着像卡住；
-  /// 任务完成或失败后自动关掉遮罩，再把结果返回或把错误抛出去。
-  static Future<T> withLoading<T>(
+  /// 跑一段耗时任务期间，弹一个带转圈和"取消"的遮罩提示。
+  /// 完成返回结果；用户点取消或按返回键时返回 null，后台任务跑完直接丢弃、不再分享。
+  static Future<T?> withLoading<T>(
       BuildContext context, String text, Future<T> Function() action) async {
     BuildContext? dialogCtx;
-    // 空白处点不掉，防止等待期间误关。
+    final cancel = Completer<void>();
+    bool cancelled = false;
+
+    void closeDialog() {
+      if (dialogCtx != null && Navigator.of(dialogCtx!).canPop()) {
+        Navigator.of(dialogCtx!).pop();
+      }
+    }
+
+    void onCancel() {
+      if (cancelled) return;
+      cancelled = true;
+      closeDialog();
+      if (!cancel.isCompleted) cancel.complete();
+    }
+
     showDialog<void>(
       context: context,
       barrierDismissible: false,
       barrierColor: Colors.black54,
       builder: (ctx) {
         dialogCtx = ctx;
-        return Center(
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 22),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const CircularProgressIndicator(),
-                const SizedBox(height: 16),
-                Text(text, style: const TextStyle(fontSize: 15)),
-              ],
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, result) {
+            if (!didPop) onCancel();
+          },
+          child: Center(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 22),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 16),
+                  Text(text, style: const TextStyle(fontSize: 15)),
+                  const SizedBox(height: 12),
+                  TextButton(onPressed: onCancel, child: const Text('取消')),
+                ],
+              ),
             ),
           ),
         );
       },
     );
 
-    try {
-      final result = await action();
-      if (dialogCtx != null && Navigator.of(dialogCtx!).canPop()) {
-        Navigator.of(dialogCtx!).pop();
-      }
-      return result;
-    } catch (e) {
-      if (dialogCtx != null && Navigator.of(dialogCtx!).canPop()) {
-        Navigator.of(dialogCtx!).pop();
-      }
-      rethrow;
-    }
+    // 后台任务的错误先接住记下来，取消后不会冒出未捕获的崩溃。
+    Object? taskError;
+    final task = action().then<Object?>((v) => v, onError: (e) {
+      taskError = e;
+      return null;
+    });
+    final done = await Future.any([task, cancel.future]);
+    if (cancelled) return null;
+    closeDialog();
+    if (taskError != null) throw taskError!;
+    return done as T;
   }
 
   static Future<void> shareText(String text, {String? subject}) async {
