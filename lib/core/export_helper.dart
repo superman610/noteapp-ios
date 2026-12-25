@@ -755,6 +755,7 @@ class ExportHelper {
 
     final pages = paginateBlocks(blocks, availW, availH, offW);
 
+    var writeImg = 0;
     for (final plist in pages) {
       final children = <pw.Widget>[];
       for (final placed in plist) {
@@ -763,6 +764,8 @@ class ExportHelper {
           final bytes = await b.file!.readAsBytes();
           final imgH = placed.imgH!;
           final imgW = placed.imgW!;
+          AppLog.instance.i('导出诊断', '写入图#$writeImg 宽=$imgW 高=$imgH 字节=${bytes.length}');
+          writeImg++;
           final col = <pw.Widget>[
             pw.Image(pw.MemoryImage(bytes),
                 width: imgW, height: imgH, fit: pw.BoxFit.fill),
@@ -794,6 +797,7 @@ class ExportHelper {
             children: children),
       ));
     }
+    AppLog.instance.i('导出诊断', 'PDF 写入图片合计 $writeImg 张');
 
     final bytes = await doc.save();
     final tmp = await getTemporaryDirectory();
