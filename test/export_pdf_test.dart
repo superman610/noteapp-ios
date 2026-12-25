@@ -147,6 +147,11 @@ void main() {
     expect(pages.length, 1);
     expect(pages[0].first.block.isImage, isTrue);
     expect(pages[0].first.imgH, lessThanOrEqualTo(availH - 30));
+    // 宽高按原图真实比例等比，超高图被限高后横向不拉宽变形。
+    final placed = pages[0].first;
+    final pH = placed.imgH!;
+    expect(placed.imgW, closeTo(pH * 1080 / 3000, 1));
+    expect(placed.imgW, lessThan(availW));
   });
 
   test('流式分页：文字占少半页时，图缩到剩余空间和文字同页', () {

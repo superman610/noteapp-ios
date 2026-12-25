@@ -208,6 +208,22 @@ class ExportHelper {
     return Size(im.width.toDouble(), im.height.toDouble());
   }
 
+  /// PDF 文字/图注截图层：强制占满整列宽度，避免短文本的截图层跟着文字变窄，
+  /// 回到 PDF 后被横向拉到整宽导致字变大、拉宽发虚。
+  static Widget _pdfTextBoundary(
+      GlobalKey? key, String text, double w, TextStyle style) {
+    return RepaintBoundary(
+      key: key,
+      child: SizedBox(
+        width: w,
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(text, style: style),
+        ),
+      ),
+    );
+  }
+
   static Widget _imageBlock(Block b, File f, Size size, double contentWidth,
       GlobalKey key) {
     final ratio = size.height / (size.width == 0 ? 1 : size.width);
@@ -316,22 +332,22 @@ class ExportHelper {
     // 离屏宽是手机屏宽，PDF 可用宽固定；按比例把安卓字号换算到离屏，截位图拉回 PDF 后正好是安卓字号。
     final scale = w / _pdfAvailW;
     final children = <Widget>[
-      RepaintBoundary(
-        key: blocks[0].key,
-        child: Text(
-            n.title.trim().isEmpty ? '（无标题）' : n.title,
-            style: TextStyle(
-                fontSize: 18 * scale,
-                fontWeight: FontWeight.w700,
-                color: _kTitle,
-                height: 1.15)),
+      _pdfTextBoundary(
+        blocks[0].key,
+        n.title.trim().isEmpty ? '（无标题）' : n.title,
+        w,
+        TextStyle(
+            fontSize: 18 * scale,
+            fontWeight: FontWeight.w700,
+            color: _kTitle,
+            height: 1.15),
       ),
       SizedBox(height: 10 * scale),
-      RepaintBoundary(
-        key: blocks[1].key,
-        child: Text(metaLine(n),
-            style: TextStyle(
-                fontSize: 10 * scale, color: _kMeta, height: 1.2)),
+      _pdfTextBoundary(
+        blocks[1].key,
+        metaLine(n),
+        w,
+        TextStyle(fontSize: 10 * scale, color: _kMeta, height: 1.2),
       ),
       SizedBox(height: 10 * scale),
     ];
@@ -357,11 +373,12 @@ class ExportHelper {
         if (blk.captionKey != null) {
           col.add(Padding(
             padding: EdgeInsets.only(top: 8 * scale),
-            child: RepaintBoundary(
-              key: blk.captionKey,
-              child: Text(b.text.trim(),
-                  style: TextStyle(
-                      fontSize: 10 * scale, color: _kMeta, height: 1.3)),
+            child: _pdfTextBoundary(
+              blk.captionKey,
+              b.text.trim(),
+              w,
+              TextStyle(
+                  fontSize: 10 * scale, color: _kMeta, height: 1.3),
             ),
           ));
         }
@@ -373,21 +390,21 @@ class ExportHelper {
         if (t.isEmpty) continue;
         hasText = true;
         final blk = blocks[bi++];
-        children.add(RepaintBoundary(
-          key: blk.key,
-          child: Text(t,
-              style: TextStyle(
-                  fontSize: 12 * scale, color: _kBody, height: 1.45)),
+        children.add(_pdfTextBoundary(
+          blk.key,
+          t,
+          w,
+          TextStyle(fontSize: 12 * scale, color: _kBody, height: 1.45),
         ));
       }
     }
     if (!hasText && n.body.trim().isNotEmpty) {
       final blk = blocks[bi++];
-      children.add(RepaintBoundary(
-        key: blk.key,
-        child: Text(n.body.trim(),
-            style: TextStyle(
-                fontSize: 12 * scale, color: _kBody, height: 1.45)),
+      children.add(_pdfTextBoundary(
+        blk.key,
+        n.body.trim(),
+        w,
+        TextStyle(fontSize: 12 * scale, color: _kBody, height: 1.45),
       ));
     }
 
@@ -432,23 +449,24 @@ class ExportHelper {
     var bi = 0;
     final title = m.title.trim();
     if (title.isNotEmpty) {
-      children.add(RepaintBoundary(
-        key: blocks[bi++].key,
-        child: Text(title,
-            style: TextStyle(
-                fontSize: 18 * scale,
-                fontWeight: FontWeight.w700,
-                color: _kTitle,
-                height: 1.15)),
+      children.add(_pdfTextBoundary(
+        blocks[bi++].key,
+        title,
+        w,
+        TextStyle(
+            fontSize: 18 * scale,
+            fontWeight: FontWeight.w700,
+            color: _kTitle,
+            height: 1.15),
       ));
       children.add(SizedBox(height: 10 * scale));
       final meta = _fmtTime(m.createdAt);
       if (meta.isNotEmpty) {
-        children.add(RepaintBoundary(
-          key: blocks[bi++].key,
-          child: Text(meta,
-              style: TextStyle(
-                  fontSize: 10 * scale, color: _kMeta, height: 1.2)),
+        children.add(_pdfTextBoundary(
+          blocks[bi++].key,
+          meta,
+          w,
+          TextStyle(fontSize: 10 * scale, color: _kMeta, height: 1.2),
         ));
         children.add(SizedBox(height: 10 * scale));
       }
@@ -472,11 +490,12 @@ class ExportHelper {
         if (blk.captionKey != null) {
           col.add(Padding(
             padding: EdgeInsets.only(top: 8 * scale),
-            child: RepaintBoundary(
-              key: blk.captionKey,
-              child: Text(b.text.trim(),
-                  style: TextStyle(
-                      fontSize: 10 * scale, color: _kMeta, height: 1.3)),
+            child: _pdfTextBoundary(
+              blk.captionKey,
+              b.text.trim(),
+              w,
+              TextStyle(
+                  fontSize: 10 * scale, color: _kMeta, height: 1.3),
             ),
           ));
         }
@@ -487,21 +506,21 @@ class ExportHelper {
         final t = b.text.trim();
         if (t.isEmpty) continue;
         final blk = blocks[bi++];
-        children.add(RepaintBoundary(
-          key: blk.key,
-          child: Text(t,
-              style: TextStyle(
-                  fontSize: 12 * scale, color: _kBody, height: 1.45)),
+        children.add(_pdfTextBoundary(
+          blk.key,
+          t,
+          w,
+          TextStyle(fontSize: 12 * scale, color: _kBody, height: 1.45),
         ));
       }
     }
     if (m.blocks.isEmpty && m.body.trim().isNotEmpty) {
       final blk = blocks[bi++];
-      children.add(RepaintBoundary(
-        key: blk.key,
-        child: Text(m.body.trim(),
-            style: TextStyle(
-                fontSize: 12 * scale, color: _kBody, height: 1.45)),
+      children.add(_pdfTextBoundary(
+        blk.key,
+        m.body.trim(),
+        w,
+        TextStyle(fontSize: 12 * scale, color: _kBody, height: 1.45),
       ));
     }
 
@@ -657,6 +676,9 @@ class ExportHelper {
         continue;
       }
 
+      final ratio = (b.srcSize == null || b.srcSize!.width == 0)
+          ? 1.0
+          : b.srcSize!.height / b.srcSize!.width;
       final naturalH = _naturalImgHeight(b, availW, availH);
       final capH = _captionHeight(b, availW, offW);
       final avail = availH - used;
@@ -675,8 +697,8 @@ class ExportHelper {
         }
       }
 
-      // 高度被压缩时，宽度按原图比例一起缩，图不变形、不铺满留白。
-      final imgW = availW * (naturalH == 0 ? 0.0 : imgH / naturalH);
+      // 宽度按原图真实宽高比等比，图不变形、不铺满留白。
+      final imgW = imgH > 0 ? imgH / ratio : 0.0;
       final total = imgH + capH + (capH > 0 ? captionGap : 0);
       cur.add(Placed(b, total, imgH, imgW));
       used += total + imgGap;
