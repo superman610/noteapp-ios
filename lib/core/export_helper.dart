@@ -205,8 +205,9 @@ class ExportHelper {
     final out = <Block, Size>{};
     for (final entry in imgs.entries) {
       try {
-        out[entry.key] = await _imageSize(entry.value);
-        AppLog.instance.i('导出诊断', '尺寸 ${out[entry.key]}');
+        final s = await _imageSize(entry.value);
+        out[entry.key] = s;
+        AppLog.instance.i('导出诊断', '尺寸 w=${s.width} h=${s.height}');
       } catch (e) {
         AppLog.instance.e('导出诊断', '读尺寸失败，这张会被跳过', e);
       }
