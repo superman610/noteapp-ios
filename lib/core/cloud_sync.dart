@@ -119,10 +119,11 @@ class CloudSync {
         if (remote.remoteId.isEmpty) continue;
         remote.cloudPutTime = pt;
 
-        // 自动模式：本机已有、上一轮没拉下来的，先跳过，避免每轮干等超时。
+        // 自动模式：上一轮没拉下来的，本轮先跳过，避免每轮干等超时。
+        // 能走到这里说明正文已经拉下来了，旧失败键清掉，正常往下归并。
         if (!manual && existing != null && await Prefs.isFailedKey(cloudKey)) {
-          AppLog.instance.i('云端同步', '上一轮没拉下来，本轮先跳过：${remote.title}');
-          continue;
+          AppLog.instance.i('云端同步', '上一轮失败，本轮已拉下来，清除失败标记：${remote.title}');
+          await Prefs.removeFailedKeys([cloudKey]);
         }
 
         if (remote.type.trim().isNotEmpty) mergedTypes.add(remote.type.trim());
@@ -134,6 +135,9 @@ class CloudSync {
         if (existing != null) {
           if (!_shouldOverwrite(existing.updatedAt, remote.updatedAt)) {
             AppLog.instance.i('云端同步', '本机版本更新或云端为旧版，保留不覆盖：${remote.title}（本地 ${existing.updatedAt}，云端 ${remote.updatedAt}）');
+            // 正文保留本机不动，但把云端上传时间记上，下一轮直接跳过，不再重复下载正文。
+            existing.cloudPutTime = pt;
+            await db.update(existing);
             continue;
           }
           // 云端旧版没带重点标记时，沿用本机重点。
@@ -201,7 +205,8 @@ class CloudSync {
         final rid = _ridFromMemoKey(cloudKey);
         final existing = await db.memoByRemoteId(rid);
         if (!manual && existing != null && await Prefs.isFailedKey(cloudKey)) {
-          continue;
+          // 能走到这里正文已经拉下来了，清掉旧失败标记，继续正常归并。
+          await Prefs.removeFailedKeys([cloudKey]);
         }
         final remote = _memoFromJson(json, fallbackRid: rid);
         if (remote.remoteId.isEmpty) continue;

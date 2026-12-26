@@ -328,6 +328,16 @@ class Prefs {
     await (await _spRef()).setString('failed_sync_keys', jsonEncode(list));
   }
 
+  /// 本轮正文已经成功拉下来了，把这条从失败清单里摘掉，下一轮正常归并。
+  static Future<void> removeFailedKeys(List<String> keys) async {
+    if (keys.isEmpty) return;
+    final list = await failedKeys();
+    final before = list.length;
+    list.removeWhere((k) => keys.contains(k));
+    if (list.length == before) return;
+    await (await _spRef()).setString('failed_sync_keys', jsonEncode(list));
+  }
+
   static Future<void> clearFailedKeys() async =>
       (await _spRef()).remove('failed_sync_keys');
 }
