@@ -115,13 +115,15 @@ class CloudSync {
       try {
         final rid = _ridFromKey(cloudKey);
         final existing = await db.findByRemoteId(rid);
-        // 自动模式：本机已有、上一轮没拉下来的，先跳过，避免每轮干等超时。
-        if (!manual && existing != null && await Prefs.isFailedKey(cloudKey)) {
-          continue;
-        }
         final remote = _noteFromJson(json, fallbackRid: rid);
         if (remote.remoteId.isEmpty) continue;
         remote.cloudPutTime = pt;
+
+        // 自动模式：本机已有、上一轮没拉下来的，先跳过，避免每轮干等超时。
+        if (!manual && existing != null && await Prefs.isFailedKey(cloudKey)) {
+          AppLog.instance.i('云端同步', '上一轮没拉下来，本轮先跳过：${remote.title}');
+          continue;
+        }
 
         if (remote.type.trim().isNotEmpty) mergedTypes.add(remote.type.trim());
         for (final p in remote.people) {
@@ -131,6 +133,7 @@ class CloudSync {
 
         if (existing != null) {
           if (!_shouldOverwrite(existing.updatedAt, remote.updatedAt)) {
+            AppLog.instance.i('云端同步', '本机版本更新或云端为旧版，保留不覆盖：${remote.title}（本地 ${existing.updatedAt}，云端 ${remote.updatedAt}）');
             continue;
           }
           // 云端旧版没带重点标记时，沿用本机重点。
@@ -138,9 +141,11 @@ class CloudSync {
           _keepLocalPhotoPaths(existing, remote);
           remote.id = existing.id;
           await db.update(remote);
+          AppLog.instance.i('云端同步', '已用云端更新本机：${remote.title}');
           result['updated'] = (result['updated'] ?? 0) + 1;
         } else {
           await db.insert(remote);
+          AppLog.instance.i('云端同步', '从云端新增本机：${remote.title}');
           result['added'] = (result['added'] ?? 0) + 1;
         }
       } catch (e) {
@@ -203,6 +208,7 @@ class CloudSync {
 
         if (existing != null) {
           if (!_shouldOverwrite(existing.updatedAt, remote.updatedAt)) {
+            AppLog.instance.i('云端同步', '备忘本机版本更新或云端为旧版，保留不覆盖：${remote.title}');
             continue;
           }
           _keepLocalMemoPhotoPaths(existing, remote);
@@ -406,7 +412,9 @@ class CloudSync {
     Object? last;
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
-        final resp = await http.get(Uri.parse(url));
+        final resp = await http
+            .get(Uri.parse(url))
+            .timeout(const Duration(seconds: 15));
         if (resp.statusCode < 200 || resp.statusCode >= 300) {
           throw Exception('网络请求失败 ${resp.statusCode}');
         }
