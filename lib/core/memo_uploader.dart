@@ -15,8 +15,18 @@ class MemoUploader {
   MemoUploader._();
 
   static final Set<int> _active = {};
+  static final List<void Function()> _listeners = [];
 
   static bool isUploading(int memoId) => _active.contains(memoId);
+
+  /// 备忘上传状态（开始/完成/失败）落库后，监听的页面顺手重读列表。
+  static void addListener(void Function() listener) => _listeners.add(listener);
+  static void removeListener(void Function() listener) => _listeners.remove(listener);
+  static void _notifyListeners() {
+    for (final l in List.of(_listeners)) {
+      l();
+    }
+  }
 
   /// 进入 App 后自动补传还没传上去、失败或卡在“上传中”的备忘。
   static Future<void> retryPending() async {
@@ -53,6 +63,7 @@ class MemoUploader {
       m.status = 1;
       m.updatedAt = DateTime.now().millisecondsSinceEpoch;
       await db.updateMemo(m);
+      _notifyListeners();
 
       // 照片上传：本地文件存在、还没编号的才传，编号回写图文块。
       for (final b in m.blocks) {
@@ -92,6 +103,7 @@ class MemoUploader {
       m.lastError = '';
       m.updatedAt = DateTime.now().millisecondsSinceEpoch;
       await db.updateMemo(m);
+      _notifyListeners();
 
       AppLog.instance.i('备忘上传', '备忘上传完成：id=$memoId，remoteId=${m.remoteId}');
       onDone?.call(m);
@@ -105,6 +117,7 @@ class MemoUploader {
           latest.lastError = msg;
           latest.updatedAt = DateTime.now().millisecondsSinceEpoch;
           await db.updateMemo(latest);
+          _notifyListeners();
         }
       } catch (_) {}
       onError?.call(msg);

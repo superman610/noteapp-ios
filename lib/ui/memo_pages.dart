@@ -35,15 +35,22 @@ class _MemoListPageState extends State<MemoListPage> {
   @override
   void initState() {
     super.initState();
+    MemoUploader.addListener(_onMemoUploadChanged);
     _load();
     _pollTimer = Timer.periodic(const Duration(seconds: 20), (_) => _syncSilent());
   }
 
   @override
   void dispose() {
+    MemoUploader.removeListener(_onMemoUploadChanged);
     _pollTimer?.cancel();
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  /// 备忘上传一开始/传完/失败时，顺手重读本地列表，让角标跟着变。
+  void _onMemoUploadChanged() {
+    if (mounted) _reload();
   }
 
   Future<void> _syncSilent() async {

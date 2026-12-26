@@ -38,6 +38,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    NoteUploader.addListener(_onUploadChanged);
     _load();
     // 前台停在首页时，每隔 20 秒静默看一眼云端；同步内部有防重入，清单没变就不下载正文。
     _pollTimer = Timer.periodic(const Duration(seconds: 20), (_) => _syncInBackground());
@@ -45,8 +46,14 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    NoteUploader.removeListener(_onUploadChanged);
     _pollTimer?.cancel();
     super.dispose();
+  }
+
+  /// 笔记上传一开始/传完/失败时，顺手重读本地列表，让角标跟着变。
+  void _onUploadChanged() {
+    if (mounted) _reloadLocal();
   }
 
   Future<void> _load() async {

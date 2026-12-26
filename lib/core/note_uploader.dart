@@ -14,8 +14,18 @@ class NoteUploader {
   NoteUploader._();
 
   static final Set<int> _active = {};
+  static final List<void Function()> _listeners = [];
 
   static bool isUploading(int noteId) => _active.contains(noteId);
+
+  /// 上传状态（开始/完成/失败）落库后，监听的页面顺手重读列表。
+  static void addListener(void Function() listener) => _listeners.add(listener);
+  static void removeListener(void Function() listener) => _listeners.remove(listener);
+  static void _notifyListeners() {
+    for (final l in List.of(_listeners)) {
+      l();
+    }
+  }
 
   /// 进入 App 后自动补传还没传上去、失败或卡在“上传中”的笔记。
   static Future<void> retryPending() async {
@@ -52,6 +62,7 @@ class NoteUploader {
       n.status = 1;
       n.updatedAt = DateTime.now().millisecondsSinceEpoch;
       await db.update(n);
+      _notifyListeners();
       onProgress?.call('正在上传照片…');
 
       // 照片上传：本地文件存在的才传，编号回填到图文块。
@@ -97,6 +108,7 @@ class NoteUploader {
       n.lastError = '';
       n.updatedAt = DateTime.now().millisecondsSinceEpoch;
       await db.update(n);
+      _notifyListeners();
 
       // 改了日期后，删掉旧日期目录里残留的 json、网页和照片。
       if (n.oldDayPath.isNotEmpty && n.oldDayPath != n.dayPath()) {
@@ -133,6 +145,7 @@ class NoteUploader {
           latest.lastError = msg;
           latest.updatedAt = DateTime.now().millisecondsSinceEpoch;
           await db.update(latest);
+          _notifyListeners();
         }
       } catch (_) {}
       onError?.call(msg);
