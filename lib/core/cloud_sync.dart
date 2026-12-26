@@ -228,11 +228,16 @@ class CloudSync {
   // ===== 本地残留清理 =====
 
   /// 云端清单里已经没有的已上传笔记，删掉本机残留；草稿、待上传、上传失败的不动。
+  /// 刚上传/刚更新过的记录留 10 分钟宽限：云端清单可能还没列到刚传的文件，
+  /// 也可能这轮清单是上传前拍的旧快照，避免把本地记录误删、下一轮又重新拉回来。
   static Future<int> _pruneMissingNotes(Set<String> cloudRids) async {
     final db = NoteDatabase.instance;
     var purged = 0;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    const graceMs = 10 * 60 * 1000;
     for (final n in await db.all()) {
       if (n.status != 2) continue;
+      if (now - n.updatedAt < graceMs) continue;
       final rid = n.remoteId.trim();
       if (rid.isEmpty || cloudRids.contains(rid)) continue;
       await db.delete(n.id);
@@ -246,8 +251,11 @@ class CloudSync {
   static Future<int> _pruneMissingMemos(Set<String> cloudRids) async {
     final db = NoteDatabase.instance;
     var purged = 0;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    const graceMs = 10 * 60 * 1000;
     for (final m in await db.allMemos()) {
       if (m.status != 2) continue;
+      if (now - m.updatedAt < graceMs) continue;
       final rid = m.remoteId.trim();
       if (rid.isEmpty || cloudRids.contains(rid)) continue;
       await db.deleteMemo(m.id);
